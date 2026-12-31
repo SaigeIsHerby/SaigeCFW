@@ -1,6 +1,5 @@
 # SaigeCFW
-A fork to fix/update Twilight Menu++ because I was bored!!
-
+A fork to fix/update Twilight Menu++ because I was bored!! (Everything that was added was changes I wanted no hate to RocketRobz he made a awsome product)
 
 A simple, tile-based home menu for the Nintendo DSi and 3DS. It is a modified version of
 [TWiLight Menu++](https://github.com/DS-Homebrew/TWiLightMenu) v27.25.1 by RocketRobz and contributors.
