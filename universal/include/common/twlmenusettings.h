@@ -223,6 +223,13 @@ public:
 		EMegaDriveHybrid = 3
 	};
 
+	enum TGameGroups : int
+	{
+		EGroupsOff = 0,
+		EGroupsFavourites = 1, // Favourites first, then all other games
+		EGroupsTiles = 2, // Favourites, DS, GBA, ROM hacks, other consoles, tools: a tile for each
+		EGroupsRow = 3 // The same groups in one row
+	};
 	enum TSortMethod : int
 	{
 		ESortAlphabetical = 0,
@@ -269,6 +276,7 @@ public:
 	bool rtl();
 
 	TRegion getGameRegion();
+	bool dayBeforeMonth();
 
 	const char* getAppName();
 public:
@@ -316,6 +324,9 @@ public:
 	bool updateRecentlyPlayedList;
 	TSortMethod sortMethod;
 	bool hideEmptyBoxes;
+	bool allGamesList; // Nintendo DSi/3DS/Saturn/HBL UIs: list the games of all folders together
+	TGameGroups gameGroups; // Splits that list in groups
+	int lastGameGroup; // The group that was opened last
 	bool showDirectories;
 	bool showHidden;
 	bool showPhoto;

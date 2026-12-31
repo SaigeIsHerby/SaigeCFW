@@ -1,12 +1,26 @@
 #include "common/singleton.h"
+#include "common/inifile.h"
+#include "common/twlmenusettings.h"
+#include <string>
+#include <unistd.h>
 #include <maxmod9.h>
 
 #include "soundbank.h"
 #include "soundbank_bin.h"
+#include "themeloop.h"
 
 #pragma once
 #ifndef _DSIMENUPP_SOUNDEFFECT_H_
 #define _DSIMENUPP_SOUNDEFFECT_H_
+
+// The DSi theme whose folder has the music: the other SaigeCFW themes share the one of the first
+inline std::string musicTheme()
+{
+	const std::string folder = "/_nds/TWiLightMenu/dsimenu/themes/" + ms().dsi_theme;
+	if (access((folder + "/sound/bgm.wav").c_str(), F_OK) != 0 && CIniFile(folder + "/theme.ini").GetInt("THEME", "SaigeMusic", 0))
+		return "SaigeCFW";
+	return ms().dsi_theme;
+}
 
 class SoundEffect
 {
@@ -94,6 +108,10 @@ class SoundEffect
 
 		if (settingsMusic == -1) {
 			extern int currentTheme;
+			// A DSi theme may bring its own settings music
+			if (currentTheme == 0 && themeLoop.start(("/_nds/TWiLightMenu/dsimenu/themes/" + musicTheme() + "/sound/settings.wav").c_str())) {
+				return;
+			}
 			switch (currentTheme) {
 				case 0:
 				case 2:
@@ -127,11 +145,12 @@ class SoundEffect
 
     void stopBgMusic()
     {
-        if (!mmActive()) return;
+        if (!mmActive() && !themeLoop.playing()) return;
 
 		*(int*)0x02003004 = 1; // Fade out sound
 		for (int i = 0; i < 25; i++)
 			swiWaitForVBlank();
+		themeLoop.stop();
 		mmStop();
 		*(int*)0x02003004 = 0; // Cancel sound fade out
     }
@@ -148,6 +167,7 @@ class SoundEffect
 
   private:
     bool music;
+    ThemeLoop themeLoop;
 };
 
 typedef singleton<SoundEffect>

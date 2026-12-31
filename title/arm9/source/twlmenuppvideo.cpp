@@ -35,55 +35,10 @@
 #include "icon_msx.h"
 #include "icon_present.h"
 
-static inline const char* sm64dsReleaseDate(void) {
-	using TRegion = TWLSettings::TRegion;
-	int gameRegion = ms().getGameRegion();
-
-	if (gameRegion == TRegion::ERegionKorea) {
-		return "07/26";
-	} else if (gameRegion == TRegion::ERegionChina) {
-		return "06/21";
-	} else if (gameRegion == TRegion::ERegionAustralia) {
-		return "02/24";
-	} else if (gameRegion == TRegion::ERegionEurope) {
-		return "03/11";
-	} else if (gameRegion == TRegion::ERegionUSA) {
-		return "11/21";
-	}
-	return "12/02"; // Japan
-}
-
-static inline const char* styleSavvyReleaseDate(void) {
-	using TRegion = TWLSettings::TRegion;
-	int gameRegion = ms().getGameRegion();
-
-	if (gameRegion == TRegion::ERegionKorea) {
-		return "09/06";
-	} else if (gameRegion == TRegion::ERegionAustralia) {
-		return "11/19";
-	} else if (gameRegion == TRegion::ERegionUSA) {
-		return "11/02";
-	}
-	return "10/23"; // Japan
-}
-
-static inline const char* sonic1ReleaseDate(void) {
-	using TRegion = TWLSettings::TRegion;
-	int gameRegion = ms().getGameRegion();
-
-	if (gameRegion == TRegion::ERegionEurope || gameRegion == TRegion::ERegionAustralia) {
-		return "06/21";
-	} else if (gameRegion == TRegion::ERegionUSA) {
-		return "06/23";
-	}
-	return "07/26"; // Japan
-}
-
-extern bool useTwlCfg;
-
 //extern void loadROMselectAsynch(void);
 
 extern u16 convertVramColorToGrayscale(u16 val);
+extern void loadStartPicture(std::vector<unsigned char> &image, unsigned &width, unsigned &height, const char *screen);
 
 extern bool multiBuffer;
 extern bool multiBufferTop;
@@ -106,28 +61,9 @@ static int anniversaryTextYposMoveSpeed = 9;
 static int anniversaryTextYposMoveDelay = 0;
 static bool anniversaryTextYposMoveDelayEven = true;	// For 24FPS */
 
-static u16 twlColors[16] = {
-	0x66F3,
-	0x2193,
-	0x359F,
-	0x7A1F,
-	0x323F,
-	0x0B7F,
-	0x0BF7,
-	0x0BE2,
-	0x270A,
-	0x4351,
-	0x7EEA,
-	0x7DCB,
-	0x7C42,
-	0x7C53,
-	0x7C58,
-	0x5C17
-};
-
 static int zoomingIconXpos[12] = {-32, -32, 256, 256+16, -32, -32, 256, 256+16, -32, -32, 256+16, 256+40};
 static int zoomingIconYpos[12] = {-32, -48, -48, -32, 192+32, 192+48, 192+48, 192+32, -32, 192, -32, 192+48};
-static int gbaIconYpos = 44;
+static const int gbaIconYpos = 44;
 static bool displayConsoleIcons = true;
 
 void twlMenuVideo_loadTopGraphics(void) {
@@ -654,79 +590,9 @@ void twlMenuVideo(void) {
 	std::vector<unsigned char> image;
 	unsigned width, height;
 
-	char currentDate[16], logoPath[256];
-	time_t Raw;
-	time(&Raw);
-	const struct tm *Time = localtime(&Raw);
-
-	strftime(currentDate, sizeof(currentDate), "%m/%d", Time);
-	bool easterEggUsed = false;
-	bool showTwl = true;
-
-	if (ms().splashEasterEggs) {
-		easterEggUsed = true;
-		if (strcmp(currentDate, "04/01") == 0) {
-			// Load Starship Menu++ BG
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppStarship.png");
-			longVersion = ms().longSplashJingle;
-			showTwl = false;
-		} else if (strncmp(currentDate, "12", 2) == 0) {
-			// Load christmas BG for December
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppXmas.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, "10/31") == 0) {
-			// Load orange BG for Halloween
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppOrange.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, styleSavvyReleaseDate()) == 0) {
-			// Load Style Savvy BG
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppFashion.png");
-			gbaIconYpos -= 8; // Shift up GBA icon to not cover the shoe
-		} else if (strcmp(currentDate, ms().getGameRegion() == 0 ? "07/21" : "08/14") == 0) {
-			// Load Virtual Boy BG
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppVirtualBoy.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, "02/14") == 0) {
-			// Load heart-shaped BG for Valentine's Day
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppHeart.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, "02/21") == 0) {
-			// Load Zelda-themed BG
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppZelda.png");
-		} else if (strcmp(currentDate, "02/27") == 0) {
-			// Load Pokémon Day BG
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppPokemon.png");
-		} else if (strcmp(currentDate, "03/10") == 0 || strcmp(currentDate, sm64dsReleaseDate()) == 0) {
-			// Load Mario-themed BG & logo for MAR10 Day
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppMario.png");
-		} else if (strcmp(currentDate, "03/17") == 0 || strcmp(currentDate, "04/22") == 0) {
-			// Load green BG for St. Patrick's Day, or Earth Day
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppGreen.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, "04/27") == 0) {
-			// Load Kirby-themed BG & logo for Kirby's anniversary
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppKirby.png");
-			longVersion = ms().longSplashJingle;
-		} else if (strcmp(currentDate, "06/11") == 0 || strcmp(currentDate, "09/23") == 0) {
-			// CiTRadvance SRLDSiSion Menu X++ii++++++++oader X++X Menu++ logo for TWiLight's rename days
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppCitradvancesrldsisionmenuoadmenu.png");
-			longVersion = ms().longSplashJingle;
-			showTwl = false;
-		} else if (strcmp(currentDate, sonic1ReleaseDate()) == 0) {
-			// Load Sonic-themed BG for Sonic's anniversary
-			sprintf(logoPath, "nitro:/graphics/logo_twlmenuppSonic.png");
-		} else {
-			easterEggUsed = false;
-		}
-	}
-	if (!easterEggUsed) {
-		// Load normal BG
-		sprintf(logoPath, "nitro:/graphics/logo_twlmenupp.png");
-		longVersion = ms().longSplashJingle;
-	}
-
-	// Load TWLMenu++ logo
-	lodepng::decode(image, width, height, logoPath);
+	// The name is part of the picture. To change it, use make_bootscreen.py and rebuild
+	longVersion = ms().longSplashJingle;
+	loadStartPicture(image, width, height, "top");
 	bool alternatePixel = false;
 	bool alternatePixel2 = false;
 	bool alternatePixel3 = false;
@@ -773,51 +639,6 @@ void twlMenuVideo(void) {
 
 	multiBuffer = true;
 	multiBufferTop = true;
-
-	if (showTwl) {
-		lodepng::decode(image, width, height, "nitro:/graphics/TWL.png");
-
-		u16* twlTextBuffer = new u16[60*14];
-		int x = 19;
-		int y = 81;
-		for (int i=0; i<60*14; i++) {
-			if (x >= 79) {
-				x = 19;
-				y++;
-			}
-			if (image[(i*4)+3] > 0) {
-				int favoriteColor = (int)(useTwlCfg ? *(u8*)0x02000444 : PersonalData->theme);
-				if (favoriteColor < 0 || favoriteColor >= 16) favoriteColor = 2; // Invalid color found, so default to red
-				const u16 color = twlColors[favoriteColor];
-				const u16 bgColor = frameBuffer[0][y*256+x];
-				twlTextBuffer[i] = alphablend(color, bgColor, image[(i*4)+3]);
-			} else {
-				twlTextBuffer[i] = 0;
-			}
-			x++;
-		}
-
-		u16* src = twlTextBuffer;
-		x = 19;
-		y = 81;
-		for (int i=0; i<60*14; i++) {
-			if (x >= 79) {
-				x = 19;
-				y++;
-			}
-			const u16 val = *(src++);
-			if (image[(i*4)+3] > 0) {
-				for (int b = 0; b < bufferCount; b++) {
-					frameBuffer[b][y*256+x] = val;
-				}
-			}
-			x++;
-		}
-
-		delete[] twlTextBuffer;
-
-		image.clear();
-	}
 
 	if (colorTable) {
 		for (int b = 0; b < bufferCount; b++) {

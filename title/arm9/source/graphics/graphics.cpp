@@ -55,7 +55,7 @@ u16* frameBuffer[4];
 u16* frameBufferBot[4];
 u16* colorTable = NULL;
 bool invertedColors = false;
-bool noWhiteFade = false;
+bool noWhiteFade = true; // SaigeCFW: every screen fades through black
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {
@@ -113,6 +113,17 @@ void vBlankHandler() {
 	}
 }
 
+// SaigeCFW: the menu theme may bring its own start screen, as startscreen/top.png and startscreen/bottom.png
+void loadStartPicture(std::vector<unsigned char> &image, unsigned &width, unsigned &height, const char *screen) {
+	if (ms().theme == TWLSettings::EThemeDSi) {
+		const std::string path = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/dsimenu/themes/" + ms().dsi_theme + "/startscreen/" + screen + ".png";
+		if (access(path.c_str(), F_OK) == 0 && lodepng::decode(image, width, height, path) == 0 && width == 256 && height == 192)
+			return;
+		image.clear();
+	}
+	lodepng::decode(image, width, height, std::string("nitro:/graphics/cfw_") + screen + ".png");
+}
+
 void LoadBMP(void) {
 	highFPS = ((sys().isRegularDS() && !sys().isDSPhat()) || ((dsiFeatures() || sdFound()) && ms().consoleModel < 2));
 	if (highFPS) {
@@ -130,7 +141,7 @@ void LoadBMP(void) {
 	std::vector<unsigned char> image;
 	unsigned width, height;
 
-	lodepng::decode(image, width, height, ms().rocketRobzLogo ? (sys().isDSPhat() ? "nitro:/graphics/logoPhat_rocketrobz.png" : "nitro:/graphics/logo_rocketrobz.png") : "nitro:/graphics/logo_rocketrobzHide.png");
+	loadStartPicture(image, width, height, "bottom");
 	bool alternatePixel = false;
 	bool alternatePixel2 = false;
 	bool alternatePixel3 = false;
@@ -278,7 +289,7 @@ void loadTitleGraphics() {
 	toncset16(BG_PALETTE, 0, 256);
 	toncset16(BG_PALETTE_SUB, 0, 256);
 
-	// Display Rocket Robz logo
+	// Display the "made by" screen
 	LoadBMP();
 
 	twlMenuVideo_loadTopGraphics();

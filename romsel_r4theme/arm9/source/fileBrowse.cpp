@@ -748,7 +748,7 @@ bool cannotLaunchMsg(char tid1, bool gbaBiosMissing = false) {
 	} else if (gbaBiosMissing) {
 		printSmall(false, 0, 90, "GBA BIOS is missing!", Alignment::center);
 	} else if (isTwlm) {
-		printSmall(false, 0, 90, "TWiLight Menu++ is already running.", Alignment::center);
+		printSmall(false, 0, 90, "SaigeCFW is already running.", Alignment::center);
 	} else if (isNdz) {
 		printSmall(false, 0, 90, "Can only be launched from DSpico IR.", Alignment::center);
 	} else {
@@ -799,7 +799,7 @@ bool dsiWareInDSModeMsg(void) {
 	printSmall(false, 0, 102, "title in DS mode on a DSi or 3DS system.", Alignment::center);
 	printSmall(false, 0, 114, "For increased compatibility, and saving", Alignment::center);
 	printSmall(false, 0, 126, "data in more titles, please relaunch", Alignment::center);
-	printSmall(false, 0, 138, "TWLMenu++ from the console's SD Card slot.", Alignment::center);
+	printSmall(false, 0, 138, "SaigeCFW from the console's SD Card slot.", Alignment::center);
 	printSmall(false, 0, 154, " Return    Launch", Alignment::center);
 	updateText(false);
 

@@ -2,6 +2,7 @@
 
 #include <nds/arm9/dldi.h>
 #include <list>
+#include <vector>
 
 #include "common/twlmenusettings.h"
 #include "common/flashcard.h"
@@ -18,6 +19,14 @@
 FontGraphic *smallFont;
 FontGraphic *largeFont;
 FontGraphic *esrbDescFont;
+static FontGraphic *iconFont;
+
+struct TileIcon {
+	int x, y;
+	char16_t icon;
+	FontPalette palette;
+};
+static std::vector<TileIcon> tileIcons;
 
 std::list<TextEntry> topText, bottomText;
 
@@ -86,6 +95,9 @@ void fontInit() {
 		}
 	}
 
+	if (!iconFont)
+		iconFont = new FontGraphic("nitro:/graphics/font/icons.nftr", false, false, false);
+
 	extern bool useTwlCfg;
 	int themeColor = useTwlCfg ? *(u8*)0x02000444 : PersonalData->theme;
 
@@ -119,6 +131,10 @@ void fontInit() {
 		tc().fontPaletteDateTime2(),
 		tc().fontPaletteDateTime3(),
 		tc().fontPaletteDateTime4(),
+		tc().tiles().text[0],
+		tc().tiles().text[1],
+		tc().tiles().text[2],
+		tc().tiles().text[3],
 	};
 	u16 paletteSub[] = {
 		tc().fontPalette1(),
@@ -149,6 +165,10 @@ void fontInit() {
 		tc().fontPaletteDateTime2(),
 		tc().fontPaletteDateTime3(),
 		tc().fontPaletteDateTime4(),
+		tc().tiles().text[0],
+		tc().tiles().text[1],
+		tc().tiles().text[2],
+		tc().tiles().text[3],
 	};
 	if (tc().usernameUserPalette()) {
 		const int userPalOffset = 4 * (int)FontPalette::name;
@@ -209,6 +229,11 @@ void updateText(bool top) {
 			font->print(it->x, it->y, top, it->message, it->align, it->palette);
 	}
 	text.clear();
+	if (!top) {
+		for (const TileIcon &icon : tileIcons)
+			iconFont->print(icon.x, icon.y, top, std::u16string_view(&icon.icon, 1), Alignment::left, icon.palette);
+		tileIcons.clear();
+	}
 
 	// Copy buffer to the screen
 	tonccpy(bgGetGfxPtr(top ? 6 : 2), FontGraphic::textBuf[top], 256 * 192);
@@ -254,6 +279,10 @@ void clearText(bool top) {
 void clearText() {
 	clearText(true);
 	clearText(false);
+}
+
+void printTileIcon(int x, int y, char icon, FontPalette palette) {
+	tileIcons.push_back({x, y, (char16_t)icon, palette});
 }
 
 void printSmall(bool top, int x, int y, std::string_view message, Alignment align, FontPalette palette) {

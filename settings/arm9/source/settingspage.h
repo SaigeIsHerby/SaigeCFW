@@ -432,6 +432,18 @@ public:
     }
   }
 
+  /**
+   * The page that this option opens, or -1 if it is a normal setting.
+   */
+  int link() { return _link; }
+  void link(int page) { _link = page; }
+
+  /**
+   * The picture on this option's tile, a letter from tools/make_settings_look.py.
+   */
+  char icon() { return _icon; }
+  void icon(char icon) { _icon = icon; }
+
   int selected()
   {
     if (auto value = std::get_if<Bool>(&action()))
@@ -483,6 +495,8 @@ private:
   Option::Action _action;
   std::vector<std::string> _labels;
   std::vector<std::variant<bool, int, cstr>> _values;
+  int _link = -1;
+  char _icon = 0;
 };
 
 class SettingsPage
@@ -534,6 +548,65 @@ public:
     return *this;
   }
 
+  /**
+   * Adds a row that opens another page of the GUI.
+   */
+  SettingsPage &link(const std::string &displayName, const std::string &longDescription, int page)
+  {
+    _options.emplace_back(displayName, longDescription, Option::Nul(), std::initializer_list<std::string>{">"}, std::initializer_list<std::variant<bool, int, cstr>>{0});
+    _options.back().link(page);
+    return *this;
+  }
+
+  /**
+   * Gives the named options a picture, for pages that show tiles.
+   */
+  SettingsPage &icons(std::initializer_list<std::pair<std::string, char>> const icons)
+  {
+    for (auto &icon : icons) {
+      for (auto &option : _options) {
+        if (option.displayName() == icon.first)
+          option.icon(icon.second);
+      }
+    }
+    return *this;
+  }
+
+  /**
+   * Moves the named options here from another page, in the given order.
+   * Names that the other page doesn't have (not shown on this console) are skipped.
+   */
+  SettingsPage &take(SettingsPage &from, std::initializer_list<std::string> const names)
+  {
+    for (auto &name : names)
+    {
+      auto &src = from._options;
+      auto it = std::find_if(src.begin(), src.end(), [&](Option &o) { return o.displayName() == name; });
+      if (it == src.end())
+        continue;
+      _options.push_back(*it);
+      src.erase(it);
+    }
+    return *this;
+  }
+
+  /**
+   * Moves everything that is left on another page here, so that no setting can get lost.
+   */
+  SettingsPage &takeRest(SettingsPage &from)
+  {
+    for (auto &o : from._options)
+      _options.push_back(o);
+    from._options.clear();
+    return *this;
+  }
+
+  /**
+   * The page that B goes back to, or -1 to leave the settings.
+   */
+  int parent() { return _parent; }
+  SettingsPage &parent(int page) { _parent = page; return *this; }
+
   /*
   * Gets the option this page has.
   */
@@ -547,6 +620,7 @@ public:
 private:
   std::vector<Option> _options;
   std::string _title;
+  int _parent = -1;
 };
 
 #endif

@@ -39,12 +39,40 @@ void SettingsGUI::processInputs(int pressed, touchPosition &touch)
 	}
 
 	if (!lcdSwapped) {
+		if (tileLook) {
+			pressed = gridInputs(touchInputs(pressed, touch));
+			if (!pressed)
+				return;
+		}
 		if ((pressed & KEY_B || pressed & KEY_A) && inSub()) {
 			mmEffectEx(currentTheme == 4 ? &snd().snd_saturn_back : &snd().snd_select);
 			exitSub();
 			return;
-		} else if ((pressed & KEY_B && !inSub()) || ((pressed & KEY_TOUCH && touch.py >= 170) && !inSub())) {
+		} else if (((pressed & KEY_B) || (pressed & KEY_TOUCH && touch.py >= 170)) && !inSub()) {
+			if (_pages[_selectedPage].parent() >= 0) {
+				mmEffectEx(currentTheme == 4 ? &snd().snd_saturn_back : &snd().snd_back);
+				titleDisplayLength = 0;
+				backToParent();
+				return;
+			}
 			saveAndExit(currentTheme);
+			return;
+		} else if ((pressed & KEY_START) && !inSub()) {
+			saveAndExit(currentTheme);
+			return;
+		}
+
+		// Rows that open another page
+		if (!inSub() && (pressed & (KEY_A | KEY_RIGHT | KEY_LEFT)) && _pages[_selectedPage].options().size() > 0) {
+			int link = _pages[_selectedPage].options()[_selectedOption].link();
+			if (link >= 0) {
+				if (pressed & KEY_LEFT)
+					return;
+				mmEffectEx(currentTheme == 4 ? &snd().snd_saturn_launch : &snd().snd_select);
+				titleDisplayLength = 0;
+				openPage(link);
+				return;
+			}
 		}
 
 		if (pressed & KEY_RIGHT) {
@@ -123,6 +151,11 @@ void SettingsGUI::draw()
 	if (_selectedPage < 0 || (int)_pages.size() < 1 || _selectedPage >= (int)_pages.size())
 		return;
 
+	if (tileLook) {
+		drawTiles();
+		return;
+	}
+
 	if (inSub()) {
 		drawSub();
 		return;
@@ -160,13 +193,13 @@ void SettingsGUI::draw()
 
 			bool modified = wasOptionModified(option);
 
-			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _topCursor) * 14, _pages[_selectedPage].options()[i].displayName().c_str(), Alignment::right, (i == _selectedOption && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _topCursor) * 14, _pages[_selectedPage].options()[i].displayName().c_str(), Alignment::right, FontPalette::regular);
 			if (selected < 0) continue;
 
 			str = _pages[_selectedPage].options()[i].labels()[selected];
 			if (modified)
 				str += "*";
-			printSmall(false, 12, 30 + (i - _topCursor) * 14, str.c_str(), Alignment::left, (i == _selectedOption && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, 12, 30 + (i - _topCursor) * 14, str.c_str(), Alignment::left, FontPalette::regular);
 		}
 	} else {
 		printLarge(false, 6, 1, titleDisplayLength>=60*4 ? STR_SELECT_SEE_DESC_VER : _pages[_selectedPage].title().c_str());
@@ -186,14 +219,14 @@ void SettingsGUI::draw()
 
 			bool modified = wasOptionModified(option);
 
-			printSmall(false, 12, 30 + (i - _topCursor) * 14, _pages[_selectedPage].options()[i].displayName().c_str(), Alignment::left, (i == _selectedOption && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, 12, 30 + (i - _topCursor) * 14, _pages[_selectedPage].options()[i].displayName().c_str(), Alignment::left, FontPalette::regular);
 			if (selected < 0) continue;
 
 			str = _pages[_selectedPage].options()[i].labels()[selected];
 			if (modified)
 				str += "*";
 
-			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _topCursor) * 14, str.c_str(), Alignment::right, (i == _selectedOption && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _topCursor) * 14, str.c_str(), Alignment::right, FontPalette::regular);
 		}
 	}
 
@@ -204,7 +237,7 @@ void SettingsGUI::draw()
 	// printSmall(false, 252, (scrollSections * (_selectedOption)) + CURSOR_MIN, "|");
 	// printSmall(false, 254, (scrollSections * (_selectedOption)) + CURSOR_MIN, "|");
 
-	printSmall(false, 0, 173, "TWiLight Menu++", Alignment::center);
+	printSmall(false, 0, 173, _pages[_selectedPage].parent() < 0 ? STR_B_SAVE_EXIT : STR_B_BACK, Alignment::center);
 	printSmall(false, 2, 173, "<  / "); // L / Y
 	printSmall(false, 256 - 2, 173, " /  >", Alignment::right); // R / X
 
@@ -218,6 +251,7 @@ void SettingsGUI::setTopText(const std::string &text)
 	_topTextLines = 0;
 	std::u16string _topTextStr(FontGraphic::utf8to16(text));
 	std::vector<std::u16string> words;
+	const int maxWidth = tileLook ? 226 : 240;
 	std::size_t pos;
 
 	// Process comment to stay within the box
@@ -231,14 +265,14 @@ void SettingsGUI::setTopText(const std::string &text)
 	for (auto word : words) {
 		// Split word if the word is too long for a line
 		int width = calcSmallFontWidth(word);
-		if (width > 240) {
+		if (width > maxWidth) {
 			if (temp.length()) {
 				_topText += temp + u"\n";
 				_topTextLines++;
 				temp = u"";
 			}
-			for (int i = 0; i < width/240.0; i++) {
-				word.insert((float)((i + 1) * word.length()) / ((width/240) + 1), u"\n");
+			for (int i = 0; i < (float)width/maxWidth; i++) {
+				word.insert((float)((i + 1) * word.length()) / ((width/maxWidth) + 1), u"\n");
 			}
 			_topText += word + u"\n";
 			_topTextLines++;
@@ -246,7 +280,7 @@ void SettingsGUI::setTopText(const std::string &text)
 		}
 
 		width = calcSmallFontWidth(temp + u" " + word);
-		if (width > 240) {
+		if (width > maxWidth) {
 			_topText += temp + u"\n";
 			_topTextLines++;
 			temp = word;
@@ -284,7 +318,7 @@ void SettingsGUI::drawSub()
 				drawScroller(30 + i * CURSOR_HEIGHT / _subOption->labels().size() + 1, (CURSOR_HEIGHT / _subOption->labels().size() + 1), true);
 			}
 
-			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _subTopCursor) * 14, _subOption->labels()[i].c_str(), Alignment::right, (i == selected && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, SCREEN_WIDTH - 12, 30 + (i - _subTopCursor) * 14, _subOption->labels()[i].c_str(), Alignment::right, FontPalette::regular);
 		}
 	} else {
 		printLarge(false, 6, 1, titleDisplayLength>=60*4 ? STR_SELECT_SEE_DESC_VER : _subOption->displayName().c_str());
@@ -298,11 +332,11 @@ void SettingsGUI::drawSub()
 				drawScroller(30 + i * CURSOR_HEIGHT / _subOption->labels().size() + 1, (CURSOR_HEIGHT / _subOption->labels().size() + 1), false);
 			}
 
-			printSmall(false, 12, 30 + (i - _subTopCursor) * 14, _subOption->labels()[i].c_str(), Alignment::left, (i == selected && currentTheme != 4) ? FontPalette::user : FontPalette::regular);
+			printSmall(false, 12, 30 + (i - _subTopCursor) * 14, _subOption->labels()[i].c_str(), Alignment::left, FontPalette::regular);
 		}
 	}
 
-	printSmall(false, 0, 173, "TWiLight Menu++", Alignment::center);
+	printSmall(false, 0, 173, STR_B_BACK, Alignment::center);
 
 	updateText(false);
 	updateText(true);
@@ -315,8 +349,8 @@ void SettingsGUI::drawTopText()
 	} else {
 		printSmall(true, 4, 0, titleDisplayLength>=60*4 ? STR_SELECT_SETTING_LIST : STR_NDS_BOOTSTRAP_VER + " " + bsVerText[ms().bootstrapFile]);
 	}
-	if (_topTextLines < 6 || currentTheme == 4)
-		printSmall(true, 256 - 4, 174, VER_NUMBER, Alignment::right);
+	if (_topTextLines < 5 || currentTheme == 4)
+		printSmall(true, 256 - 4, 174, "SaigeCFW 1.3 (TWLMenu++ " VER_NUMBER ")", Alignment::right);
 	printSmall(true, 0, (currentTheme == 4 ? 96 : 138) - (calcSmallFontHeight(_topText) / 2), _topText, Alignment::center);
 }
 
@@ -327,11 +361,36 @@ void SettingsGUI::rotatePage(int rotateAmount)
 	if (pageIndex < 0) pageIndex = _pages.size()-1;
 	else if (pageIndex > ((int)_pages.size()) - 1) pageIndex = 0;
 	_selectedPage = pageIndex;
-	_bottomCursor = std::min<int>(_pages[_selectedPage].options().size(), MAX_ELEMENTS);
+	_bottomCursor = std::min<int>(_pages[_selectedPage].options().size(), rowsOn(_selectedPage));
 	_topCursor = 0;
 	_topText.clear();
 	_selectedOption = 0;
 	rotateOption(0);
+}
+
+void SettingsGUI::openPage(int page, int option)
+{
+	if (page < 0 || page >= (int)_pages.size())
+		return;
+	_selectedPage = page;
+	const int count = _pages[_selectedPage].options().size();
+	_selectedOption = std::max(0, std::min(option, count - 1));
+	_topCursor = std::max(0, _selectedOption - rowsOn(_selectedPage) + 1);
+	_bottomCursor = std::min<int>(count, _topCursor + rowsOn(_selectedPage));
+	_topText.clear();
+	rotateOption(0);
+}
+
+void SettingsGUI::backToParent()
+{
+	const int parent = _pages[_selectedPage].parent();
+	auto &options = _pages[parent].options();
+	int option = 0;
+	for (int i = 0; i < (int)options.size(); i++) {
+		if (options[i].link() == _selectedPage)
+			option = i;
+	}
+	openPage(parent, option);
 }
 
 void SettingsGUI::rotateOptionValue(int rotateAmount)
@@ -461,4 +520,255 @@ void SettingsGUI::saveAndExit(int currentTheme)
 	if (_exitCallback != nullptr) {
 		_exitCallback();
 	}
+}
+
+// ---- The home menu's look ----
+
+bool SettingsGUI::isGrid(int page)
+{
+	auto &options = _pages[page].options();
+	return tileLook && options.size() <= 10 && std::any_of(options.begin(), options.end(), [](Option &option) { return option.link() >= 0; });
+}
+
+int SettingsGUI::tileColor(int page, int option)
+{
+	// Neighbours always differ. Continue's colour is first, because some themes only have that one.
+	static const int order[] = {6, 2, 1, 5, 0, 3, 1, 5, 2, 7};
+	auto &options = _pages[page].options();
+	if (page == 0 && options[option].link() >= 0)
+		return 7;
+	return order[option % 10];
+}
+
+int SettingsGUI::pageColor(int page)
+{
+	const int parent = _pages[page].parent();
+	if (parent < 0)
+		return 1;
+	auto &options = _pages[parent].options();
+	for (int i = 0; i < (int)options.size(); i++) {
+		if (options[i].link() == page)
+			return tileColor(parent, i);
+	}
+	return 1;
+}
+
+void SettingsGUI::tileRect(int count, int i, int &x, int &y, int &w, int &h)
+{
+	const int rows = (count + 1) / 2;
+	h = std::min(38, (166 - (rows - 1) * 4) / rows);
+	y = 4 + (i / 2) * (h + 4);
+	const bool alone = (i == count - 1 && count % 2 == 1);
+	w = alone ? 244 : 119;
+	x = (i % 2 == 0) ? 6 : 131;
+	if (ms().rtl())
+		x = 256 - x - w;
+}
+
+int SettingsGUI::gridInputs(int pressed)
+{
+	if (inSub() || !isGrid(_selectedPage))
+		return pressed;
+	const int arrows = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT;
+	if (!(pressed & arrows))
+		return pressed;
+	const int count = _pages[_selectedPage].options().size();
+	const bool backwards = pressed & (ms().rtl() ? KEY_RIGHT : KEY_LEFT);
+	int to = _selectedOption;
+	if (pressed & KEY_UP) {
+		to -= 2;
+	} else if (pressed & KEY_DOWN) {
+		to += 2;
+		if (to == count && count % 2 == 1)
+			to = count - 1; // The wide tile is below both columns
+	} else if (backwards) {
+		to -= to % 2;
+	} else if (to % 2 == 0) {
+		to++;
+	}
+	if (to >= 0 && to < count && to != _selectedOption) {
+		mmEffectEx(&snd().snd_select);
+		titleDisplayLength = 0;
+		rotateOption(to - _selectedOption);
+	}
+	return pressed & ~arrows;
+}
+
+int SettingsGUI::touchInputs(int pressed, touchPosition &touch)
+{
+	if (!(pressed & KEY_TOUCH) || touch.py >= 170)
+		return pressed;
+	pressed &= ~KEY_TOUCH;
+	if (!(keysDown() & KEY_TOUCH)) // Still held
+		return pressed;
+
+	int target = -1, current;
+	if (!inSub() && isGrid(_selectedPage)) {
+		current = _selectedOption;
+		const int count = _pages[_selectedPage].options().size();
+		for (int i = 0; i < count; i++) {
+			int x, y, w, h;
+			tileRect(count, i, x, y, w, h);
+			if (touch.px >= x && touch.px < x + w && touch.py >= y && touch.py < y + h)
+				target = i;
+		}
+	} else {
+		current = inSub() ? _subOption->selected() : _selectedOption;
+		const int top = inSub() ? _subTopCursor : _topCursor, bottom = inSub() ? _subBottomCursor : _bottomCursor;
+		const int row = (touch.py - 5) / 27;
+		if (touch.py >= 5 && top + row < bottom)
+			target = top + row;
+	}
+	if (target < 0)
+		return pressed;
+	if (target == current)
+		return pressed | KEY_A;
+	mmEffectEx(&snd().snd_select);
+	if (inSub()) {
+		for (int i = std::abs(target - current); i > 0; i--)
+			rotateOption(target > current ? 1 : -1);
+	} else {
+		rotateOption(target - current);
+	}
+	return pressed;
+}
+
+// Shortens text that is too long for its tile
+static std::u16string fitted(const std::string &text, int width, bool large = false)
+{
+	std::u16string out = FontGraphic::utf8to16(text);
+	auto measure = [large](const std::u16string &s) { return large ? calcLargeFontWidth(s) : calcSmallFontWidth(s); };
+	if (measure(out) <= width)
+		return out;
+	while (!out.empty() && measure(out + u"...") > width)
+		out.pop_back();
+	return out + u"...";
+}
+
+static std::string valueText(Option &option)
+{
+	const int selected = option.selected();
+	if (option.link() >= 0 || selected < 0 || selected >= (int)option.labels().size())
+		return "";
+	return option.labels()[selected] + (wasOptionModified(option) ? "*" : "");
+}
+
+void SettingsGUI::drawTiles()
+{
+	tileLookFollowTheme();
+	clearText();
+	drawTilesTopText();
+	if (inSub())
+		drawRows(_subOption.get());
+	else if (isGrid(_selectedPage))
+		drawGrid();
+	else
+		drawRows(nullptr);
+
+	// With one screen, the description is behind SELECT
+	const std::string help = titleDisplayLength >= 60*4 ? STR_SELECT_SEE_DESC_VER
+		: (!inSub() && _pages[_selectedPage].parent() < 0) ? STR_B_SAVE_EXIT : STR_B_BACK;
+	printSmall(false, 0, 174, help, Alignment::center);
+	if (!inSub() && titleDisplayLength < 60*4) {
+		printSmall(false, 6, 174, "< ", Alignment::left, FontPalette::user);
+		printSmall(false, 250, 174, " >", Alignment::right, FontPalette::user);
+	}
+	updateText(false);
+	updateText(true);
+}
+
+void SettingsGUI::drawGrid()
+{
+	const bool rtl = ms().rtl();
+	auto &options = _pages[_selectedPage].options();
+	const int count = options.size();
+	// The chosen tile is last, so that its ring is on top
+	for (int n = 0; n < count; n++) {
+		const int i = n == count - 1 ? _selectedOption : n < _selectedOption ? n : n + 1;
+		int x, y, w, h;
+		tileRect(count, i, x, y, w, h);
+		tileLookDrawTile(x, y, w, h, tileColor(_selectedPage, i), i == _selectedOption, false);
+		tileLookDrawIcon(rtl ? x + w - 24 : x + 4, y + (h - 20) / 2, options[i].icon());
+
+		const int textX = rtl ? x + w - 27 : x + 27, textW = w - 29;
+		const Alignment align = rtl ? Alignment::right : Alignment::left;
+		const std::string value = valueText(options[i]);
+		if (value.empty()) {
+			// A long name goes on two lines, as much as fits on the first
+			const std::string &name = options[i].displayName();
+			size_t cut = std::string::npos;
+			if (calcSmallFontWidth(name) > textW) {
+				for (size_t at = name.find(' '); at != std::string::npos; at = name.find(' ', at + 1)) {
+					if (calcSmallFontWidth(name.substr(0, at)) <= textW)
+						cut = at;
+				}
+			}
+			if (cut == std::string::npos) {
+				printSmall(false, textX, y + (h - smallFontHeight()) / 2, fitted(name, textW), align, FontPalette::tile);
+			} else {
+				const int textY = y + h / 2 - smallFontHeight();
+				printSmall(false, textX, textY + 1, name.substr(0, cut), align, FontPalette::tile);
+				printSmall(false, textX, textY + smallFontHeight() - 1, fitted(name.substr(cut + 1), textW), align, FontPalette::tile);
+			}
+		} else {
+			const int textY = y + h / 2 - smallFontHeight();
+			printSmall(false, textX, textY + 1, fitted(options[i].displayName(), textW), align, FontPalette::tile);
+			printSmall(false, textX, textY + smallFontHeight() - 1, fitted(value, textW), align, FontPalette::tileDim);
+		}
+	}
+}
+
+void SettingsGUI::drawRows(Option *sub)
+{
+	const bool rtl = ms().rtl();
+	auto &options = _pages[_selectedPage].options();
+	const int color = sub && isGrid(_selectedPage) ? tileColor(_selectedPage, _selectedOption) : pageColor(_selectedPage);
+	const int first = sub ? _subTopCursor : _topCursor, last = sub ? _subBottomCursor : _bottomCursor;
+	const int count = sub ? sub->labels().size() : options.size();
+	const int chosen = sub ? sub->selected() : _selectedOption;
+	const int w = count > MAX_ELEMENTS ? 240 : 244, h = 23, x = rtl ? 250 - w : 6;
+	const Alignment start = rtl ? Alignment::right : Alignment::left, end = rtl ? Alignment::left : Alignment::right;
+
+	for (int pass = 0; pass < 2; pass++) { // The chosen one is last, so that its ring is on top
+		for (int i = first; i < last; i++) {
+			const bool selected = (i == chosen);
+			if (selected != (pass == 1))
+				continue;
+			const int y = 7 + (i - first) * 27;
+			const int textY = y + (h - smallFontHeight()) / 2;
+			const int startX = rtl ? x + w - 9 : x + 9, endX = rtl ? x + 9 : x + w - 9;
+			tileLookDrawTile(x, y, w, h, color, selected, true);
+			if (sub) {
+				printSmall(false, startX, textY, fitted(sub->labels()[i], w - 42), start, FontPalette::tile);
+				if (selected)
+					tileLookDrawIcon(rtl ? x + 8 : x + w - 28, y + 1, 'r');
+				continue;
+			}
+			std::string value = options[i].link() >= 0 ? ">" : valueText(options[i]);
+			if (selected && options[i].link() < 0 && options[i].labels().size() > 1)
+				value = "< " + value + " >";
+			const std::u16string shown = fitted(value, w * 3 / 5);
+			printSmall(false, endX, textY, shown, end, selected ? FontPalette::tile : FontPalette::tileDim);
+			printSmall(false, startX, textY, fitted(options[i].displayName(), w - 26 - calcSmallFontWidth(shown)), start, FontPalette::tile);
+		}
+	}
+	tileLookDrawScrollbar(rtl ? 3 : 251, 7, 158, first, last - first, count);
+}
+
+void SettingsGUI::drawTilesTopText()
+{
+	const std::string version = titleDisplayLength >= 60*4 ? STR_SELECT_SETTING_LIST : "SaigeCFW 1.3";
+	printSmall(true, 5, 3, version);
+	printSmall(true, 251, 3, "TWLMenu++ " VER_NUMBER, Alignment::right, FontPalette::user);
+	printSmall(true, 97, 53, fitted(_pages[_selectedPage].title(), 154), Alignment::left, FontPalette::user);
+
+	// The chosen setting and what it does
+	auto &options = _pages[_selectedPage].options();
+	int top = 82;
+	if (_topTextLines < 5 && !options.empty()) {
+		printLarge(true, 0, 83, fitted(inSub() ? _subOption->displayName() : options[_selectedOption].displayName(), 230, true), Alignment::center);
+		top = 99;
+	}
+	printSmall(true, 0, (top + 168 - calcSmallFontHeight(_topText)) / 2, _topText, Alignment::center);
+	printSmall(true, 0, 174, STR_NDS_BOOTSTRAP_VER + " " + bsVerText[ms().bootstrapFile], Alignment::center, FontPalette::user);
 }

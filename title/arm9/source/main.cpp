@@ -1681,8 +1681,8 @@ void graphicsInit(void) {
 	bgInitSub(2, BgType_Bmp8, BgSize_B8_256x256, 3, 0);
 	bgSetPriority(6, 2);
 
-	BG_PALETTE[0x10] = 0xFFFF;
-	BG_PALETTE_SUB[0x10] = 0xFFFF;
+	BG_PALETTE[0x10] = 0x8C00; // SaigeCFW: same dark blue as the settings
+	BG_PALETTE_SUB[0x10] = 0x8C00;
 	if (colorTable) {
 		BG_PALETTE[0x10] = colorTable[BG_PALETTE[0x10] % 0x8000];
 		BG_PALETTE_SUB[0x10] = colorTable[BG_PALETTE_SUB[0x10] % 0x8000];

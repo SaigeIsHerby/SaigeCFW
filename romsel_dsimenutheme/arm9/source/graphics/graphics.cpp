@@ -19,6 +19,7 @@
 ------------------------------------------------------------------*/
 
 #include "graphics.h"
+#include "groupTiles.h"
 #include <ctime>
 #include <cmath>
 #include <dirent.h>
@@ -106,6 +107,15 @@ float movingArrowYpos = 59;
 bool movingArrowYdirection = true;
 bool showMovingArrow = false;
 bool displayGameIcons = false;
+
+GroupTile groupTiles[MAX_GROUP_TILES];
+int groupTileCount = 0;
+int groupTileSelected = 0;
+bool groupTilesShown = false;
+bool groupTilesRedraw = false;
+bool groupTilesModern = false;
+u16 groupTilesRing = 0xFFFF;
+u16 groupTilesBackdrop[2] = {0};
 bool rumblePos = false;
 
 extern bool buttonArrowTouched[2];
@@ -324,6 +334,70 @@ void bottomBgLoad(int drawBubble, bool init = false) {
 }
 
 void bottomBgRefresh() { bottomBgLoad(currentBg, false); }
+
+static void drawRoundedBox(int x, int y, int w, int h, u16 color) {
+	if (colorTable) color = colorTable[color % 0x8000];
+	const int right = x + w - 1, bottom = y + h - 1;
+	glBoxFilled(x + 3, y, right - 3, bottom, color);
+	glBoxFilled(x + 1, y + 1, right - 1, bottom - 1, color);
+	glBoxFilled(x, y + 3, right, bottom - 3, color);
+}
+
+static int themeFiltered(u16 color) { return colorTable ? colorTable[color % 0x8000] : color; }
+
+// Rounder than drawRoundedBox(), and fading from the first colour to the second
+static void drawSoftBox(int x, int y, int w, int h, u16 top, u16 bottom) {
+	static const int inset[] = {5, 3, 2, 1, 1};
+	const int corner = sizeof(inset) / sizeof(inset[0]);
+	const int right = x + w - 1, last = y + h - 1;
+	const int c1 = themeFiltered(top), c2 = themeFiltered(bottom);
+	for (int i = 0; i < corner; i++) {
+		glBoxFilled(x + inset[i], y + i, right - inset[i], y + i, c1);
+		glBoxFilled(x + inset[i], last - i, right - inset[i], last - i, c2);
+	}
+	glBoxFilledGradient(x, y + corner, right, last - corner, c1, c2, c2, c1);
+}
+
+static u16 blend(u16 a, u16 b, int part, int whole) {
+	int color = 0;
+	for (int shift = 0; shift < 15; shift += 5) {
+		const int from = (a >> shift) & 31, to = (b >> shift) & 31;
+		color |= (from + (to - from) * part / whole) << shift;
+	}
+	return color | BIT(15);
+}
+
+static void drawModernTiles(void) {
+	glBoxFilledGradient(0, 0, 255, 191, themeFiltered(groupTilesBackdrop[0]), themeFiltered(groupTilesBackdrop[1]),
+		themeFiltered(groupTilesBackdrop[1]), themeFiltered(groupTilesBackdrop[0]));
+	for (int i = 0; i < groupTileCount; i++) {
+		const GroupTile &tile = groupTiles[i];
+		if (i == groupTileSelected) { // A ring with a gap inside it
+			const u16 gap = blend(groupTilesBackdrop[0], groupTilesBackdrop[1], tile.y + tile.h / 2, 192);
+			drawSoftBox(tile.x - 3, tile.y - 3, tile.w + 6, tile.h + 6, groupTilesRing, groupTilesRing);
+			drawSoftBox(tile.x - 1, tile.y - 1, tile.w + 2, tile.h + 2, gap, gap);
+		}
+		drawSoftBox(tile.x, tile.y, tile.w, tile.h, tile.top, tile.bottom);
+	}
+}
+
+static void drawGroupTiles(void) {
+	if (groupTilesModern) {
+		drawModernTiles();
+		return;
+	}
+	// Themes can have a picture or text here that would show between the tiles
+	glBoxFilled(0, 0, 255, 191, themeFiltered(groupTilesBackdrop[0]));
+	for (int i = 0; i < groupTileCount; i++) {
+		const GroupTile &tile = groupTiles[i];
+		const bool selected = (i == groupTileSelected);
+		if (selected) // A white ring inside a wider coloured one
+			drawRoundedBox(tile.x - 2, tile.y - 2, tile.w + 4, tile.h + 4, tile.edge);
+		drawRoundedBox(tile.x, tile.y, tile.w, tile.h, selected ? RGB15(31, 31, 31) : tile.edge);
+		const int border = selected ? 2 : 1;
+		drawRoundedBox(tile.x + border, tile.y + border, tile.w - border * 2, tile.h - border * 2, selected ? tile.fillSelected : tile.fill);
+	}
+}
 
 void drawBubble(const glImage *images) { glSprite(bubbleXpos, bubbleYpos, GL_FLIP_NONE, &images[0]); }
 
@@ -788,6 +862,15 @@ void vBlankHandler() {
 		updateFrame = true;
 	}
 
+	static bool groupTilesShownPrev = groupTilesShown;
+	static int groupTileSelectedPrev = groupTileSelected;
+	if (groupTilesShownPrev != groupTilesShown || groupTileSelectedPrev != groupTileSelected || groupTilesRedraw) {
+		groupTilesRedraw = false;
+		groupTilesShownPrev = groupTilesShown;
+		groupTileSelectedPrev = groupTileSelected;
+		updateFrame = true;
+	}
+
 	if (displayGameIconsPrev != displayGameIcons) {
 		displayGameIconsPrev = displayGameIcons;
 		updateFrame = true;
@@ -1193,7 +1276,9 @@ void vBlankHandler() {
 			}
 		}
 
-		if (ms().theme == TWLSettings::EThemeDSi) {
+		if (groupTilesShown) {
+			drawGroupTiles();
+		} else if (ms().theme == TWLSettings::EThemeDSi) {
 			int bipXpos = 27;
 			glSprite(16 + titlewindowXpos[ms().secondaryDevice], 171, GL_FLIP_NONE,
 				 tex().scrollwindowImage());
@@ -1518,6 +1603,7 @@ void vBlankHandler() {
 			}
 			if (dbox_selectMenu) {
 				int selIconYpos = 96;
+				int selIconYspacing = 28;
 				int selIconXpos = ms().rtl() ? 256 - 56 : 32;
 				if (ms().kioskMode) {
 					if (sdFound()) {
@@ -1531,11 +1617,10 @@ void vBlankHandler() {
 					}
 				} else {
 					if (sdFound()) {
-						for (int i = 0; i < 4; i++) {
-							selIconYpos -= 14;
-						}
+						selIconYpos = 34; // SaigeCFW: five lines, see selectMenu()
+						selIconYspacing = 25;
 					} else {
-						for (int i = 0; i < 3; i++) {
+						for (int i = 0; i < 4; i++) {
 							selIconYpos -= 14;
 						}
 					}
@@ -1543,12 +1628,12 @@ void vBlankHandler() {
 				if (!sys().isRegularDS()) {
 					glSprite(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
 						 &tex().cornerButtonImage()[1]); // System Menu
-					selIconYpos += 28;
+					selIconYpos += selIconYspacing;
 				}
 				if (!ms().kioskMode) {
 					glSprite(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
 						 &tex().cornerButtonImage()[0]); // Settings
-					selIconYpos += 28;
+					selIconYpos += selIconYspacing;
 				}
 				if (sdFound()) {
 					if (ms().secondaryDevice) {
@@ -1560,19 +1645,24 @@ void vBlankHandler() {
 							&tex().smallCartImage()[(REG_SCFG_MC == 0x11) ? 1
 												  : 0]); // Slot-1 card
 					}
-					selIconYpos += 28;
+					selIconYpos += selIconYspacing;
 				}
 				if (io_dldi_data->ioInterface.features & FEATURE_SLOT_GBA) {
 					glSprite(
 						selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
 						&tex().smallCartImage()[0]); // Slot-1 card
-					selIconYpos += 28;
+					selIconYpos += selIconYspacing;
 				} else if (sys().isRegularDS() && ms().gbaBooter != 2) {
 				/*	drawSmallIconGBA(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos); // GBARunner2
 				} else {*/
 					glSprite(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
 						 &tex().smallCartImage()[3]); // GBA Mode
-					selIconYpos += 28;
+					selIconYpos += selIconYspacing;
+				}
+				if (!ms().kioskMode) {
+					glSprite(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
+						 &tex().smallCartImage()[5]); // DS Classic Menu
+					selIconYpos += selIconYspacing;
 				}
 				glSprite(selIconXpos, (ms().theme == TWLSettings::EThemeSaturn ? 0 : dbox_Ypos) + selIconYpos, GL_FLIP_NONE,
 					 tex().manualImage()); // Manual

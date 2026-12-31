@@ -7,6 +7,15 @@
 #ifndef _THEMECONFIG_H_
 #define _THEMECONFIG_H_
 
+// The home menu's tiles, from the theme's own Tile... settings
+struct TileColors {
+	bool modern = false; // Soft gradients instead of outlines
+	u16 backdrop[2];
+	u16 ring;
+	u16 fill[8][2]; // Top and bottom, in the order of tileNames in ThemeConfig.cpp
+	u16 text[4];
+};
+
 class ThemeConfig {
 private:
 	int getInt(CIniFile &ini, const std::string &item, int defaultVal);
@@ -149,6 +158,7 @@ private:
 	u16 _fontPaletteDateTime2;
 	u16 _fontPaletteDateTime3;
 	u16 _fontPaletteDateTime4;
+	TileColors _tiles;
 
 public:
 	ThemeConfig();
@@ -295,6 +305,7 @@ public:
 	u16 fontPaletteDateTime2() const { return _fontPaletteDateTime2; }
 	u16 fontPaletteDateTime3() const { return _fontPaletteDateTime3; }
 	u16 fontPaletteDateTime4() const { return _fontPaletteDateTime4; }
+	const TileColors &tiles() const { return _tiles; }
 };
 
 typedef singleton<ThemeConfig> themeConfig_s;

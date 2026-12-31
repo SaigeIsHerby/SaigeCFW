@@ -185,6 +185,19 @@ void loadMainMenu()
 	fadeType = true;	// Fade in from white
 }
 
+void loadROMselect();
+
+#define COVER_APP_PATH "sd:/_nds/TWiLightMenu/TwilightBoxart.nds"
+
+void launchCoverDownloader()
+{
+	vector<char *> argarray;
+	argarray.push_back((char*)COVER_APP_PATH);
+	// Started in DSi mode, which the app needs for WPA2 WiFi. It comes back to the menu when closed.
+	runNdsFile(argarray[0], argarray.size(), (const char**)&argarray[0], sys().isRunFromSD(), true, true, false, true, true, false, -1, 0);
+	loadROMselect(); // Only reached if the app could not be started
+}
+
 void loadROMselect()
 {
 	vector<char *> argarray;
@@ -957,6 +970,11 @@ void defaultExitHandler()
 	loadROMselect();
 }
 
+void opt_download_covers()
+{
+	gui().onExit(launchCoverDownloader).saveAndExit(currentTheme);
+}
+
 void opt_reboot_system_menu()
 {
 	gui().onExit(launchSystemSettings).saveAndExit(currentTheme);
@@ -1192,27 +1210,31 @@ int settingsMode(void)
 				{STR_PRESS_A},
 				{0})
 		.option(STR_DSCLASSICMENU, STR_DESCRIPTION_DSCLASSICMENU, Option::Bool(&ms().showMainMenu), {STR_YES, STR_NO}, {true, false})
-		.option("DSi/Saturn: SELECT", STR_DESCRIPTION_SELECTBUTTONOPTION, Option::Bool(&ms().showSelectMenu), {STR_SELECT_MENU, STR_DS_CLASSIC_MENU}, {true, false});
+		.option(STR_SELECT_BUTTON, STR_DESCRIPTION_SELECTBUTTONOPTION, Option::Bool(&ms().showSelectMenu), {STR_SELECT_MENU, STR_DS_CLASSIC_MENU}, {true, false});
+	// SaigeCFW: call the theme's own music by its name while a SaigeCFW theme is in use
+	const bool saigeTheme = (ms().theme == TTheme::EThemeDSi && musicTheme() == "SaigeCFW");
+	const std::string themeMusicName = saigeTheme ? "SaigeCFW" : STR_CUSTOM_THEME;
+	const std::string uiMusicName = saigeTheme ? "SaigeCFW" : STR_CURRENT_UI;
 	if (extraUIMusicInstalled) {
 		guiPage
 			.option(STR_DSIMUSIC,
 					STR_DESCRIPTION_DSIMUSIC,
 					Option::Int((int *)&ms().dsiMusic),
-					{STR_OFF, STR_REGULAR+" (DSi)", STR_REGULAR+" (3DS)", STR_DSI_SHOP, "HBL", STR_CUSTOM_THEME},
+					{STR_OFF, STR_REGULAR+" (DSi)", STR_REGULAR+" (3DS)", STR_DSI_SHOP, "HBL", themeMusicName},
 					{TDSiMusic::EMusicOff, TDSiMusic::EMusicRegular, TDSiMusic::EMusicRegular3D, TDSiMusic::EMusicShop, TDSiMusic::EMusicHBL, TDSiMusic::EMusicTheme});
 	} else {
 		guiPage
 			.option(STR_DSIMUSIC,
 					STR_DESCRIPTION_DSIMUSIC,
 					Option::Int((int *)&ms().dsiMusic),
-					{STR_OFF, STR_ON, STR_CUSTOM_THEME},
+					{STR_OFF, STR_ON, themeMusicName},
 					{TDSiMusic::EMusicOff, TDSiMusic::EMusicRegular, TDSiMusic::EMusicTheme});
 	}
 	guiPage
 		.option(STR_SETTINGSMUSIC,
 				STR_DESCRIPTION_SETTINGSMUSIC,
 				Option::Int((int *)&ms().settingsMusic),
-				{STR_CURRENT_UI, STR_OFF, STR_NINTENDO_DSI, STR_NINTENDO_3DS},
+				{uiMusicName, STR_OFF, STR_NINTENDO_DSI, STR_NINTENDO_3DS},
 				{TSettingsMusic::ESMusicTheme, TSettingsMusic::ESMusicOff, TSettingsMusic::ESMusicDSi, TSettingsMusic::ESMusic3DS})
 		.option(STR_LID_SOUND,
 				STR_DESCRIPTION_LID_SOUND,
@@ -1239,8 +1261,7 @@ int settingsMode(void)
 		.option(STR_SORT_METHOD, STR_DESCRIPTION_SORT_METHOD, Option::Int((int *)&ms().sortMethod), {STR_ALPHABETICAL, STR_RECENT, STR_MOST_PLAYED, STR_FILE_TYPE, STR_CUSTOM}, {TSortMethod::ESortAlphabetical, TSortMethod::ESortRecent, TSortMethod::ESortMostPlayed, TSortMethod::ESortFileType, TSortMethod::ESortCustom})
 		.option(STR_DSIMENUPPLOGO, STR_DESCRIPTION_DSIMENUPPLOGO_1, Option::Bool(&ms().showlogo), {STR_SHOW, STR_HIDE}, {true, false})
 		.option(STR_SPLASH_EASTER_EGGS, STR_DESCRIPTION_SPLASH_EASTER_EGGS, Option::Bool(&ms().splashEasterEggs), {STR_OFF, STR_ON}, {false, true})
-		.option(STR_SPLASH_JINGLE_LENGTH, STR_DESCRIPTION_SPLASH_JINGLE_LENGTH, Option::Bool(&ms().longSplashJingle), {STR_LONG, STR_SHORT}, {true, false})
-		.option(STR_ROCKET_ROBZ_LOGO, ms().macroMode ? STR_DESCRIPTION_ROCKET_ROBZ_LOGO_MACRO : STR_DESCRIPTION_ROCKET_ROBZ_LOGO, Option::Bool(&ms().rocketRobzLogo), {STR_SHOW, STR_HIDE}, {true, false});
+		.option(STR_SPLASH_JINGLE_LENGTH, STR_DESCRIPTION_SPLASH_JINGLE_LENGTH, Option::Bool(&ms().longSplashJingle), {STR_LONG, STR_SHORT}, {true, false});
 	if (ms().macroMode) {
 		guiPage
 			.option(STR_GBSPLASH, STR_DESCRIPTION_GBSPLASH, Option::Int(&ms().dsiSplash), {STR_SHOW, STR_CUSTOM_SPLASH, STR_HIDE}, {(ms().dsiSplash==2 ? 2 : 1), 3, 0})
@@ -1253,6 +1274,8 @@ int settingsMode(void)
 	}
 	guiPage
 		.option(STR_NINTENDOLOGOCOLOR, STR_DESCRIPTION_NINTENDOLOGOCOLOR, Option::Int(&ms().nintendoLogoColor), {STR_RED, STR_BLUE, STR_MAGENTA, STR_GRAY}, {1, 2, 3, 0})
+		.option(STR_ALL_GAMES_LIST, STR_DESCRIPTION_ALL_GAMES_LIST, Option::Bool(&ms().allGamesList), {STR_ON, STR_OFF}, {true, false})
+		.option(STR_GAME_GROUPS, STR_DESCRIPTION_GAME_GROUPS, Option::Int((int *)&ms().gameGroups), {STR_BIG_TILES, STR_ONE_ROW, STR_ONLY_FAVOURITES, STR_OFF}, {TWLSettings::EGroupsTiles, TWLSettings::EGroupsRow, TWLSettings::EGroupsFavourites, TWLSettings::EGroupsOff})
 		.option(STR_DIRECTORIES, STR_DESCRIPTION_DIRECTORIES_1, Option::Bool(&ms().showDirectories), {STR_SHOW, STR_HIDE}, {true, false})
 		.option(STR_SHOW_HIDDEN, STR_DESCRIPTION_SHOW_HIDDEN_1, Option::Bool(&ms().showHidden), {STR_SHOW, STR_HIDE}, {true, false})
 		.option(STR_SHOW_PHOTO, STR_DESCRIPTION_SHOW_PHOTO, Option::Bool(&ms().showPhoto), {STR_SHOW, STR_HIDE}, {true, false});
@@ -1261,6 +1284,9 @@ int settingsMode(void)
 		guiPage.option(STR_BOXART, STR_DESCRIPTION_BOXART_DSI, Option::Int(&ms().showBoxArt), {STR_NON_CACHED, STR_CACHED, STR_HIDE}, {1, 2, 0});
 	} else {
 		guiPage.option(STR_BOXART, STR_DESCRIPTION_BOXART, Option::Int(&ms().showBoxArt), {STR_SHOW, STR_HIDE}, {1, 0});
+	}
+	if (isDSiMode() && sdFound() && access(COVER_APP_PATH, F_OK) == 0) {
+		guiPage.option(STR_DOWNLOAD_COVERS, STR_DESCRIPTION_DOWNLOAD_COVERS, Option::Nul(opt_download_covers), {STR_PRESS_A}, {0});
 	}
 	if (dsiFeatures() || (sys().isRegularDS() && sys().dsDebugRam())) {
 		guiPage.option(STR_PHOTO_BOXART_DITHER_LEVEL, STR_DESCRIPTION_PHOTO_BOXART_DITHER_LEVEL, Option::Bool(&ms().boxArtColorDeband), {STR_REDUCED, STR_NORMAL}, {true, false});
@@ -1486,7 +1512,6 @@ int settingsMode(void)
 	}
 
 	SettingsPage gamesPage(STR_GAMESAPPS_SETTINGS);
-	bool gamesPageVisible = false;
 
 	using TFCGameLoader = TWLSettings::TFCGameLoader;
 	using TGbaBooter = TWLSettings::TGbaBooter;
@@ -1500,29 +1525,23 @@ int settingsMode(void)
 		} else {
 			gamesPage.option(sdFound() ? ("S1SD: "+STR_GAMELOADER) : STR_GAMELOADER, STR_DESCRIPTION_GAMELOADER, Option::Int(&ms().fcGameLoader), {"nds-bootstrap", "pico"}, {TFCGameLoader::ENdsBootstrap, TFCGameLoader::EPicoLoader});
 		}
-		gamesPageVisible = true;
 	}
 
 	if (emulatorsInstalled) {
 		gamesPage.option(STR_COL_EMULATOR, STR_DESCRIPTION_COL_EMULATOR, Option::Int((int *)&ms().colEmulator), {"S8DS", "ColecoDS"}, {TColSegaEmulator::EColSegaS8DS, TColSegaEmulator::EColSegaColecoDS});
-		gamesPageVisible = true;
 	}
 	if (ms().consoleModel == 0 && sdFound() && !sys().arm7SCFGLocked()) {
 		gamesPage.option(STR_DSIWAREBOOTER, STR_DESCRIPTION_DSIWAREBOOTER, Option::Bool((bool *)&ms().dsiWareBooter), {"nds-bootstrap", "Unlaunch"}, {true, false});
-		gamesPageVisible = true;
 	}
 	gamesPage.option(STR_DLPLAY_RSA_PATCH, STR_DESCRIPTION_DLPLAY_RSA_PATCH, Option::Bool(&ms().dlplayRsaPatch), {STR_ON, STR_OFF}, {true, false});
-	gamesPageVisible = true;
 	if (sys().isRegularDS()) {
 		gamesPage
 			.option(STR_GBA_BOOTER, STR_DESCRIPTION_GBA_BOOTER, Option::Int((int *)&ms().gbaBooter), {gbaR3Found ? STR_NATIVE_GBARUNNER3 : STR_NATIVE_GBARUNNER2, gbaR3Found ? STR_GBARUNNER3_ONLY : STR_GBARUNNER2_ONLY}, {TGbaBooter::EGbaNativeGbar2, TGbaBooter::EGbaGbar2})
 			.option(STR_GBABORDER, STR_DESCRIPTION_GBABORDER, Option::Nul(opt_gba_border_select), {STR_PRESS_A}, {0});
-		gamesPageVisible = true;
 	}
 	if (emulatorsInstalled) {
 		gamesPage.option(STR_MD_EMULATOR, STR_DESCRIPTION_MD_EMULATOR, Option::Int((int *)&ms().mdEmulator), {"jEnesisDS", "PicoDriveTWL", STR_HYBRID}, {TMegaDriveEmulator::EMegaDriveJenesis, TMegaDriveEmulator::EMegaDrivePico, TMegaDriveEmulator::EMegaDriveHybrid})
 			.option(STR_SG_EMULATOR, STR_DESCRIPTION_SG_EMULATOR, Option::Int((int *)&ms().sgEmulator), {"S8DS", "ColecoDS"}, {TColSegaEmulator::EColSegaS8DS, TColSegaEmulator::EColSegaColecoDS});
-		gamesPageVisible = true;
 	}
 
 	if (isDSiMode() && sdFound() && !sys().arm7SCFGLocked()) {
@@ -1531,7 +1550,6 @@ int settingsMode(void)
 		} else {
 			gamesPage.option(STR_SLOT1LAUNCHMETHOD, STR_DESCRIPTION_SLOT1LAUNCHMETHOD_1, Option::Int((int *)&ms().slot1LaunchMethod), {STR_REBOOT, STR_DIRECT}, {TSlot1LaunchMethod::EReboot, TSlot1LaunchMethod::EDirect});
 		}
-		gamesPageVisible = true;
 	}
 
 	SettingsPage miscPage(STR_MISC_SETTINGS);
@@ -1675,7 +1693,7 @@ int settingsMode(void)
 		// or delete the hiya autoboot file.
 		if (hiyaFound) {
 			miscPage
-				.option(STR_DEFAULT_LAUNCHER, STR_DESCRIPTION_DEFAULT_LAUNCHER_1, Option::Bool(&hiyaAutobootFound, opt_hiya_autoboot_toggle), {"TWiLight Menu++", STR_SYSTEM_MENU}, {true, false});
+				.option(STR_DEFAULT_LAUNCHER, STR_DESCRIPTION_DEFAULT_LAUNCHER_1, Option::Bool(&hiyaAutobootFound, opt_hiya_autoboot_toggle), {"SaigeCFW", STR_SYSTEM_MENU}, {true, false});
 		}
 		miscPage
 			.option(STR_SYSTEMSETTINGS, STR_DESCRIPTION_SYSTEMSETTINGS_1, Option::Nul(opt_reboot_system_menu), {STR_PRESS_A}, {0});
@@ -1692,16 +1710,111 @@ int settingsMode(void)
 			.option(STR_SCREENSCALESIZE, STR_DESCRIPTION_SCREENSCALESIZE, Option::Int(&ms().screenScaleSize, opt_twlFirm_changed), {"1x/1.25x", "1.5x"}, {0, 1});
 	}*/
 	
+	// SaigeCFW layout: the pages above only collect the settings that this console has.
+	// Here they are moved to the pages that are shown. What isn't named ends up under Troubleshooting.
+	SettingsPage homePage(STR_SETTINGS);
+	homePage
+		.take(guiPage, {STR_CUSTOM_THEME, STR_DSIMUSIC, STR_SETTINGSMUSIC, STR_GAME_GROUPS, STR_SORT_METHOD, STR_BOXART, STR_DOWNLOAD_COVERS, STR_CLOCK_SYSTEM, STR_LANGUAGE});
+
+	SettingsPage lookPage(STR_LOOK_SETTINGS);
+	lookPage
+		.take(guiPage, {STR_USER_INTERFACE, STR_FONT, STR_USE_THEME_FONT, STR_DS_CLASSIC_CUSTOM_FONT})
+		.take(miscPage, {STR_SCREEN_COLOR_FILTER})
+		.take(guiPage, {STR_SHOW_PHOTO, STR_PHOTO_BOXART_DITHER_LEVEL, STR_CUSTOMICONS, STR_ANIMATEDSIICONS, STR_ANIM_ON_HIGHLIGHT, STR_LID_SOUND});
+
+	SettingsPage listPage(STR_LIST_SETTINGS);
+	listPage
+		.take(guiPage, {STR_ALL_GAMES_LIST, STR_DIRECTORIES, STR_SHOW_HIDDEN, STR_SHOW_EMPTY_BOXES, STR_CURSOR_ALWAYS_AT_START, STR_FILENAME_DISPLAY, STR_FILENAME_AS_BANNER_TEXT, STR_SELECT_BUTTON})
+		.take(miscPage, {STR_UPDATE_RECENTLY_PLAYED_LIST, STR_PREVENT_ROM_DELETION});
+
+	SettingsPage startPage(STR_STARTUP_SETTINGS);
+	startPage
+		.take(guiPage, {STR_DSIMENUPPLOGO, STR_SPLASH_EASTER_EGGS, STR_SPLASH_JINGLE_LENGTH,
+			STR_GBSPLASH, STR_GB_SPLASH_EASTER_EGGS,
+			STR_DSSPLASH, STR_DSSPLASHAUTOSKIP, STR_DS_SPLASH_EASTER_EGGS,
+			STR_DSISPLASH, STR_DSISPLASHAUTOSKIP, STR_DSI_SPLASH_EASTER_EGGS,
+			STR_NINTENDOLOGOCOLOR, STR_DSCLASSICMENU})
+		.take(miscPage, {STR_DEFAULT_LAUNCHER, STR_SET_LUMA_AUTOBOOT});
+
+	SettingsPage dsPage(STR_DSGAMES_SETTINGS);
+	dsPage
+		.take(bootstrapPage, {STR_HOTKEY, STR_SCREEN_SWAP_HOTKEY, STR_SAVE_LOCATION, STR_SAVE_RELOCATION,
+			STR_GAMELANGUAGE, STR_TITLELANGUAGE, STR_GAMEREGION, STR_USEROMREGION, STR_ESRBRATINGSCREEN,
+			STR_SNDFREQ, STR_PRECISEVOLUMECTRL, STR_SYSSD_PRECISEVOLUMECTRL, STR_TWL_SPEED_FOR_COLOR_FILTERS,
+			STR_ASPECTRATIO, STR_SD_ASPECTRATIO, STR_PHOTOLOCATION, STR_TWLNANDLOCATION})
+		.take(gamesPage, {STR_DSIWAREBOOTER, STR_DLPLAY_RSA_PATCH});
+
+	SettingsPage gbaPage(STR_OTHERGAMES_SETTINGS);
+	gbaPage
+		.take(gamesPage, {STR_GBA_BOOTER, STR_GBABORDER})
+		.take(gbar2Page, {STR_DISPLAY_SCREEN, STR_BORDER_FRAME, STR_CENTER_AND_MASK, STR_SIMULATE_GBA_COLORS, STR_BIOS_INTRO})
+		.takeRest(gbar2Page)
+		.take(gamesPage, {STR_COL_EMULATOR, STR_MD_EMULATOR, STR_SG_EMULATOR});
+
+	SettingsPage consolePage(STR_CONSOLE_SETTINGS);
+	consolePage
+		.take(miscPage, {STR_SYSTEMSETTINGS, STR_WIFI, STR_POWERLEDCOLOR})
+		.take(bootstrapPage, {STR_ROMREADLED, STR_SYSSD_ROMREADLED, STR_DMAROMREADLED, STR_SD_DMAROMREADLED})
+		.take(guiPage, {STR_REFERSD})
+		.take(miscPage, {STR_MACROMODE, STR_SYSREGION, STR_LAUNCHERAPP})
+		.takeRest(unlaunchPage);
+
+	SettingsPage cardPage(STR_GAMECARD_SETTINGS);
+	cardPage
+		.take(miscPage, {STR_AUTOSTARTSLOT1})
+		.take(gamesPage, {STR_SLOT1LAUNCHMETHOD, STR_GAMELOADER, "S1SD: "+STR_GAMELOADER})
+		.take(miscPage, {STR_SLOT1SDACCESS, STR_SLOT1SCFGUNLOCK, STR_S1SDACCESS})
+		.take(bootstrapPage, {STR_DSIWARETOSD, STR_FORCESLEEPPATCH, STR_SYSSD_FORCESLEEPPATCH})
+		.take(miscPage, {STR_UPDATETWLMENU});
+
+	SettingsPage troublePage(STR_TROUBLE_SETTINGS);
+	troublePage
+		.take(miscPage, {STR_SDREMOVALDETECTION})
+		.take(bootstrapPage, {STR_LOAD_BOOTLOADER, STR_BOOTSTRAP, STR_B4DSMODE, STR_S1SD_B4DSMODE})
+		.take(miscPage, {STR_LIMITEDMODE});
+	// Both of these are only called "Logging" or "Debug" on their own page
+	for (auto page : {&guiPage, &bootstrapPage}) {
+		for (auto &option : page->options()) {
+			if (option.displayName() == STR_LOGGING || option.displayName() == STR_DEBUG)
+				option.displayName() = (page == &guiPage ? STR_MENU_PREFIX : STR_GAMES_PREFIX) + " " + option.displayName();
+		}
+	}
+	for (auto page : {&guiPage, &bootstrapPage, &gamesPage, &miscPage})
+		troublePage.takeRest(*page);
+
+	const int advancedIndex = 1;
+	SettingsPage advancedPage(STR_ADVANCED);
+	advancedPage.parent(0);
+	std::vector<SettingsPage*> shownPages;
+	const std::pair<SettingsPage*, std::string*> categories[] = {
+		{&lookPage, &STR_DESCRIPTION_LOOK_SETTINGS},
+		{&listPage, &STR_DESCRIPTION_LIST_SETTINGS},
+		{&startPage, &STR_DESCRIPTION_STARTUP_SETTINGS},
+		{&dsPage, &STR_DESCRIPTION_DSGAMES_SETTINGS},
+		{&gbaPage, &STR_DESCRIPTION_OTHERGAMES_SETTINGS},
+		{&cardPage, &STR_DESCRIPTION_GAMECARD_SETTINGS},
+		{&consolePage, &STR_DESCRIPTION_CONSOLE_SETTINGS},
+		{&troublePage, &STR_DESCRIPTION_TROUBLE_SETTINGS},
+	};
+	for (auto &category : categories) {
+		if (category.first->options().empty())
+			continue;
+		shownPages.push_back(category.first);
+		advancedPage.link(category.first->title(), *category.second, advancedIndex + shownPages.size());
+		category.first->parent(advancedIndex);
+	}
+	homePage.link(STR_ADVANCED, STR_DESCRIPTION_ADVANCED, advancedIndex);
+
+	homePage.icons({{STR_CUSTOM_THEME, 'a'}, {STR_DSIMUSIC, 'b'}, {STR_SETTINGSMUSIC, 'c'}, {STR_GAME_GROUPS, 'd'}, {STR_SORT_METHOD, 'e'},
+		{STR_BOXART, 'f'}, {STR_DOWNLOAD_COVERS, 'g'}, {STR_CLOCK_SYSTEM, 'h'}, {STR_LANGUAGE, 'i'}, {STR_ADVANCED, 'j'}});
+	advancedPage.icons({{STR_LOOK_SETTINGS, 'a'}, {STR_LIST_SETTINGS, 'k'}, {STR_STARTUP_SETTINGS, 'l'}, {STR_DSGAMES_SETTINGS, 'm'},
+		{STR_OTHERGAMES_SETTINGS, 'n'}, {STR_GAMECARD_SETTINGS, 'o'}, {STR_CONSOLE_SETTINGS, 'p'}, {STR_TROUBLE_SETTINGS, 'q'}});
+
 	gui()
-		.addPage(guiPage)
-		.addPage(bootstrapPage);
-	if (!gbaR3Found)
-		gui().addPage(gbar2Page);
-	if (dsiFeatures() && ms().consoleModel == 0 && ms().unlaunchSettings)
-		gui().addPage(unlaunchPage);
-	if (gamesPageVisible)
-		gui().addPage(gamesPage);
-	gui().addPage(miscPage);
+		.addPage(homePage)
+		.addPage(advancedPage);
+	for (auto page : shownPages)
+		gui().addPage(*page);
 
 	/*if (isDSiMode() && ms().consoleModel >= 2) {
 		gui().addPage(twlfirmPage);

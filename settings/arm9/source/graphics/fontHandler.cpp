@@ -10,8 +10,7 @@
 #include "common/tonccpy.h"
 #include "myDSiMode.h"
 #include "TextEntry.h"
-
-#include "userpal.h"
+#include "tileLook.h"
 
 extern u16* colorTable;
 
@@ -54,25 +53,26 @@ void fontInit() {
 	else
 		largeFont = new FontGraphic({fontPath + "/large-dsi.nftr", fontPath + "/large.nftr", defaultPath + "/large-dsi.nftr", "nitro:/graphics/font/large.nftr"}, true, useTileCache);
 
-	extern bool useTwlCfg;
-	int favoriteColor = (int)(useTwlCfg ? *(u8*)0x02000444 : PersonalData->theme);
-	if (favoriteColor < 0 || favoriteColor >= 16) favoriteColor = 0; // Invalid color found, so default to gray
-
 	// Load palettes
 	u16 palette[] = {
 		0x0000,
 		0xB9CE,
 		0xD6B5,
 		0xFFFF,
-		palUserFont[favoriteColor][0],
-		palUserFont[favoriteColor][1],
-		palUserFont[favoriteColor][2],
-		palUserFont[favoriteColor][3]
+		// Light blue, readable on the deep blue background whatever the console's favorite color is
+		0x0000,
+		0xB148,
+		0xDE2E,
+		0xFF14
 	};
 	if (colorTable) {
 		for (int i = 0; i < 8; i++) {
 			palette[i] = colorTable[palette[i] % 0x8000];
 		}
+	}
+	if (tileLook) { // Has its own colours
+		logPrint("Font inited\n");
+		return;
 	}
 	tonccpy(BG_PALETTE, palette, sizeof(palette));
 	tonccpy(BG_PALETTE_SUB, palette, sizeof(palette));
@@ -103,12 +103,19 @@ void updateText(bool top) {
 	}
 	text.clear();
 
+	if (tileLook) {
+		tileLookShow(top);
+		return;
+	}
+
 	// Copy buffer to the screen
 	tonccpy(bgGetGfxPtr(top ? 2 : 6), FontGraphic::textBuf[top], 256 * 192);
 }
 
 void clearText(bool top) {
 	shouldClear[top] = true;
+	if (!top)
+		tileLookClear(); // The settings draw their tiles again
 }
 
 void clearText() {

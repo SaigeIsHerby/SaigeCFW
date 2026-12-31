@@ -55,9 +55,9 @@ void fontInit() {
 	// Load palettes
 	u16 palette[] = {
 		0x0000,
-		0x45F1,
-		0x2D0A,
-		0x1044,
+		0xBD6B,
+		0xDEB5,
+		0xFFFF,
 	};
 	if (colorTable) {
 		for (int i = 1; i < 4; i++) {

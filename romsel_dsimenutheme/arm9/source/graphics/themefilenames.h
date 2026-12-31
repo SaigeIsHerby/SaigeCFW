@@ -40,6 +40,7 @@
 #define TFN_SYSTEM_SOUND_CACHE_DIRECTORY    "/_nds/TWiLightMenu/cache/music"
 
 #define TFN_UI_DIRECTORY              tfn().uiDirectory() + 
+#define TFN_THEME_SOUND_DIRECTORY     tfn().soundDirectory() + 
 #define TFN_FALLBACK_UI_DIRECTORY     tfn().fallbackDirectory() + 
 
 #define TFN_UI_CURRENT_DIRECTORY    TFN_UI_DIRECTORY"/"
@@ -148,11 +149,11 @@
 #define TFN_FONT_LARGE_DS           TFN_UI_DIRECTORY"/font/large-ds.nftr"
 #define TFN_FONT_LARGE_DSI          TFN_UI_DIRECTORY"/font/large-dsi.nftr"
 
-#define TFN_SOUND_EFFECTBANK        TFN_UI_DIRECTORY"/sound/sfx.bin"
-#define TFN_START_SOUND_BG          TFN_UI_DIRECTORY"/sound/bgm.start.wav"
-#define TFN_SOUND_BG                TFN_UI_DIRECTORY"/sound/bgm.wav"
-#define TFN_START_SOUND_BG_CACHE    TFN_UI_DIRECTORY"/sound/bgm.start.pcm.raw"
-#define TFN_SOUND_BG_CACHE          TFN_UI_DIRECTORY"/sound/bgm.pcm.raw"
+#define TFN_SOUND_EFFECTBANK        TFN_THEME_SOUND_DIRECTORY"/sound/sfx.bin"
+#define TFN_START_SOUND_BG          TFN_THEME_SOUND_DIRECTORY"/sound/bgm.start.wav"
+#define TFN_SOUND_BG                TFN_THEME_SOUND_DIRECTORY"/sound/bgm.wav"
+#define TFN_START_SOUND_BG_CACHE    TFN_THEME_SOUND_DIRECTORY"/sound/bgm.start.pcm.raw"
+#define TFN_SOUND_BG_CACHE          TFN_THEME_SOUND_DIRECTORY"/sound/bgm.pcm.raw"
 
 #define TFN_DEFAULT_SOUND_EFFECTBANK      TFN_SYSTEM_SOUND_DIRECTORY"/defaultfx.bin"
 #define TFN_DEFAULT_SOUND_BG              TFN_SYSTEM_SOUND_DIRECTORY"/defaultbg.wav"
@@ -320,12 +321,14 @@ class ThemeFilenames
     private:
         std::string _uiDirectory;
         std::string _fallbackDirectory;
+        std::string _soundDirectory;
     public:
         ThemeFilenames();
         ~ThemeFilenames(){}
     public: 
         inline const std::string& uiDirectory() { return _uiDirectory; }
         inline const std::string& fallbackDirectory() { return _fallbackDirectory; }
+        inline const std::string& soundDirectory() { return _soundDirectory; }
 
   
 };

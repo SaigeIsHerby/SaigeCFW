@@ -69,6 +69,9 @@ TWLSettings::TWLSettings()
 	updateRecentlyPlayedList = true;
 	sortMethod = ESortAlphabetical;
 	hideEmptyBoxes = false;
+	allGamesList = true;
+	gameGroups = EGroupsTiles;
+	lastGameGroup = 0;
 	showDirectories = true;
 	showHidden = false;
 	showPhoto = true;
@@ -100,7 +103,7 @@ TWLSettings::TWLSettings()
 	show12hrClock = true;
 
 	r4_theme = "unused";
-	dsi_theme = "dark";
+	dsi_theme = "SaigeCFW";
 	_3ds_theme = "light";
 
 	gbaBorder = "default.png";
@@ -263,6 +266,9 @@ void TWLSettings::loadSettings()
 	updateRecentlyPlayedList = settingsini.GetInt("SRLOADER", "UPDATE_RECENTLY_PLAYED_LIST", updateRecentlyPlayedList);
 	sortMethod = (TSortMethod)settingsini.GetInt("SRLOADER", "SORT_METHOD", sortMethod);
 	hideEmptyBoxes = settingsini.GetInt("SRLOADER", "HIDE_EMPTY_BOXES", hideEmptyBoxes);
+	allGamesList = settingsini.GetInt("SRLOADER", "ALL_GAMES_LIST", allGamesList);
+	gameGroups = (TGameGroups)settingsini.GetInt("SRLOADER", "GAME_GROUPS", gameGroups);
+	lastGameGroup = settingsini.GetInt("SRLOADER", "LAST_GAME_GROUP", lastGameGroup);
 	showDirectories = settingsini.GetInt("SRLOADER", "SHOW_DIRECTORIES", showDirectories);
 	showHidden = settingsini.GetInt("SRLOADER", "SHOW_HIDDEN", showHidden);
 	showPhoto = settingsini.GetInt("SRLOADER", "SHOW_PHOTO", showPhoto);
@@ -299,7 +305,10 @@ void TWLSettings::loadSettings()
 	show12hrClock = settingsini.GetInt("SRLOADER", "SHOW_12H_CLOCK", show12hrClock);
 
 	r4_theme = settingsini.GetString("SRLOADER", "R4_THEME", r4_theme);
-	dsi_theme = settingsini.GetString("SRLOADER", "DSI_THEME", dsi_theme);
+	// Settings from before SaigeCFW had a theme switch to it once. saveSettings() then marks that
+	// as done, so that a theme chosen after that is kept.
+	if (settingsini.GetInt("SRLOADER", "SAIGECFW_THEME_SET"))
+		dsi_theme = settingsini.GetString("SRLOADER", "DSI_THEME", dsi_theme);
 	_3ds_theme = settingsini.GetString("SRLOADER", "3DS_THEME", _3ds_theme);
 
 	gbaBorder = settingsini.GetString("SRLOADER", "GBA_BORDER", gbaBorder);
@@ -452,6 +461,9 @@ void TWLSettings::saveSettings()
 	settingsini.SetInt("SRLOADER", "UPDATE_RECENTLY_PLAYED_LIST", updateRecentlyPlayedList);
 	settingsini.SetInt("SRLOADER", "SORT_METHOD", sortMethod);
 	settingsini.SetInt("SRLOADER", "HIDE_EMPTY_BOXES", hideEmptyBoxes);
+	settingsini.SetInt("SRLOADER", "ALL_GAMES_LIST", allGamesList);
+	settingsini.SetInt("SRLOADER", "GAME_GROUPS", gameGroups);
+	settingsini.SetInt("SRLOADER", "LAST_GAME_GROUP", lastGameGroup);
 	settingsini.SetInt("SRLOADER", "SHOW_DIRECTORIES", showDirectories);
 	settingsini.SetInt("SRLOADER", "SHOW_HIDDEN", showHidden);
 	settingsini.SetInt("SRLOADER", "SHOW_PHOTO", showPhoto);
@@ -487,6 +499,7 @@ void TWLSettings::saveSettings()
 
 	settingsini.SetString("SRLOADER", "R4_THEME", r4_theme);
 	settingsini.SetString("SRLOADER", "DSI_THEME", dsi_theme);
+	settingsini.SetInt("SRLOADER", "SAIGECFW_THEME_SET", 1);
 	settingsini.SetString("SRLOADER", "3DS_THEME", _3ds_theme);
 
 	settingsini.SetString("SRLOADER", "GBA_BORDER", gbaBorder);
@@ -657,6 +670,16 @@ bool TWLSettings::rtl()
 		default:
 			return false;
 	}
+}
+
+// Whether dates in English are written day first, going by the country set on the console
+bool TWLSettings::dayBeforeMonth()
+{
+	extern bool useTwlCfg;
+	if (!useTwlCfg || getGuiLanguage() != ELangEnglish) return false;
+
+	const u8 country = *(u8*)0x02000405;
+	return (country >= 0x40 && country <= 0x7F); // Europe, Australia and New Zealand
 }
 
 TWLSettings::TRegion TWLSettings::getGameRegion()

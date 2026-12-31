@@ -1,5 +1,6 @@
 #include "themefilenames.h"
 #include "common/twlmenusettings.h"
+#include "common/inifile.h"
 #include "common/logging.h"
 #include "common/systemdetails.h"
 #include "common/stringtool.h"
@@ -85,4 +86,11 @@ ThemeFilenames::ThemeFilenames() {
 				break;
 		}
 	}
+
+	// The other SaigeCFW themes share the music of the first one, unless they bring their own
+	_soundDirectory = _uiDirectory;
+	const std::string saigeDirectory = formatString(TFN_SYSTEM_UI_DIRECTORY "SaigeCFW", "dsi");
+	if (ms().theme == TWLSettings::EThemeDSi && access((_uiDirectory + "/sound/bgm.wav").c_str(), F_OK) != 0
+	&& CIniFile(_uiDirectory + "/theme.ini").GetInt("THEME", "SaigeMusic", 0) && access((saigeDirectory + "/sound/bgm.wav").c_str(), F_OK) == 0)
+		_soundDirectory = saigeDirectory;
 }

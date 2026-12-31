@@ -1,6 +1,9 @@
 #include "fileBrowse.h"
 #include <algorithm>
 #include <dirent.h>
+#include <map>
+#include <set>
+#include "graphics/groupTiles.h"
 #include <math.h>
 #include <sstream>
 #include <stdio.h>
@@ -159,9 +162,20 @@ extern bool rocketVideo_weaveRefill;
 
 extern void bgOperations(bool waitFrame);
 
-std::string gameOrderIniPath, recentlyPlayedIniPath, timesPlayedIniPath;
+std::string gameOrderIniPath, recentlyPlayedIniPath, timesPlayedIniPath, favouritesIniPath;
 
 static bool inSelectMenu = false;
+
+// The groups of the all games list, in the order they are listed in
+enum GameGroup {
+	EGroupFavourites,
+	EGroupDS,
+	EGroupGBA,
+	EGroupRomHacks,
+	EGroupOther, // Consoles other than the DS and GBA
+	EGroupTools,
+	EGroupContinue, // Only a tile: the games played last, which are in their own groups too. Last, as the numbers are saved.
+};
 
 struct DirEntry {
 	DirEntry(std::string name, bool isDirectory, int position, int customPos) : name(name), isDirectory(isDirectory), position(position), customPos(customPos) {}
@@ -171,6 +185,10 @@ struct DirEntry {
 	bool isDirectory;
 	int position;
 	bool customPos;
+	int folder = -1; // All games list: index into gameFolders. -1 is the current directory.
+	GameGroup kind = EGroupDS; // All games list: the group it is in when it's not a favourite
+	bool favourite = false;
+	int rank = 0; // Place in the list as the sort method has it, from before it is split in groups
 };
 
 char path[PATH_MAX] = {0};
@@ -226,6 +244,314 @@ void recalculateBoxesCount() {
 		last_used_box = 39;
 }
 
+// ---- All games list: every game on the device in one list, whatever folder it is in ----
+//
+// Everything that reads, launches or configures an entry works on a bare file name in the
+// current directory, and builds save paths from ms().romfolder. So the list keeps the bare
+// name, and enterEntryFolder() moves both of those to the entry's own folder before use.
+
+static std::vector<std::string> gameFolders; // As getcwd() gives them: only the root ends in a slash
+static std::vector<GameGroup> gameFolderKinds; // For each of gameFolders, EGroupDS if it isn't special
+static int currentGameFolder = -1;
+
+static const char *deviceRoot() {
+	return ms().secondaryDevice ? "fat:/" : "sd:/";
+}
+
+static std::string pathInFolder(const std::string &folder, const std::string &name) {
+	return folder.back() == '/' ? folder + name : folder + "/" + name;
+}
+
+static void enterEntryFolder(const DirEntry &entry) {
+	if (entry.folder < 0 || entry.folder == currentGameFolder) return;
+
+	const std::string &folder = gameFolders[entry.folder];
+	chdir(folder.c_str());
+	ms().romfolder[ms().secondaryDevice] = folder;
+	currentGameFolder = entry.folder;
+}
+
+static void enterCursorFolder(const std::vector<DirEntry> &entries) {
+	const int idx = CURPOS + PAGENUM * 40;
+	if (idx >= 0 && idx < (int)entries.size())
+		enterEntryFolder(entries[idx]);
+}
+
+// What identifies an entry in the saved orders: its name, or in the all games list its path
+// from the root of the device, as ':' separates the entries and so can't be in them.
+static std::string entryKey(const DirEntry &entry) {
+	if (entry.folder < 0) return entry.name;
+	return pathInFolder(gameFolders[entry.folder], entry.name).substr(strlen(deviceRoot()));
+}
+
+// Which saved order to use: that of the current directory, or that of the all games list.
+static std::string orderListKey() {
+	if (ms().allGamesList) return std::string("all games ") + deviceRoot();
+	getcwd(path, PATH_MAX);
+	return path;
+}
+
+static void applySavedOrder(std::vector<DirEntry> &entries, const std::vector<std::string> &order) {
+	std::map<std::string, int> positions;
+	for (uint i = 0; i < order.size(); i++) {
+		positions.emplace(order[i], i);
+	}
+	for (DirEntry &entry : entries) {
+		const auto it = positions.find(entryKey(entry));
+		if (it != positions.end()) {
+			entry.position = it->second;
+			entry.customPos = true;
+		}
+	}
+}
+
+// iconUpdate() only opens the file itself for .argv, everything else is already cached.
+static void gridIconUpdate(const DirEntry &entry, int num) {
+	if (extension(entry.name, {".argv"}))
+		enterEntryFolder(entry);
+	iconUpdate(entry.isDirectory, entry.name.c_str(), num);
+}
+
+// ---- Groups in the all games list ----
+//
+// The home screen has a big tile for each group, and opening one shows a row with only the games of
+// that group. The other themes than the DSi one have all groups in one row instead, sorted by group
+// first and by the sort method within a group, as does the "one row" setting.
+// Favourites are marked by holding B. ROM hacks and tools are whatever is in a folder with that
+// name, as a hack can't be told from its original by its contents.
+
+static std::vector<std::string> favourites; // entryKey() of each, also of files that are gone
+static std::string groupMessage; // Shown instead of the group's name for a moment
+static int groupMessageFrames = 0;
+
+static bool groupsEnabled() {
+	return ms().allGamesList && ms().gameGroups != TWLSettings::EGroupsOff;
+}
+
+static bool splitByKind() {
+	return ms().gameGroups == TWLSettings::EGroupsTiles || ms().gameGroups == TWLSettings::EGroupsRow;
+}
+
+static bool tilesEnabled() {
+	return groupsEnabled() && ms().gameGroups == TWLSettings::EGroupsTiles && ms().theme == TWLSettings::EThemeDSi && !ms().macroMode;
+}
+
+static GameGroup groupOf(const DirEntry &entry) {
+	if (!groupsEnabled()) return EGroupDS;
+	if (entry.favourite) return EGroupFavourites;
+	return splitByKind() ? entry.kind : EGroupDS;
+}
+
+static const std::string &groupName(GameGroup group) {
+	switch (group) {
+		case EGroupFavourites: return STR_GROUP_FAVOURITES;
+		case EGroupGBA: return STR_GROUP_GBA;
+		case EGroupRomHacks: return STR_GROUP_ROM_HACKS;
+		case EGroupOther: return STR_GROUP_OTHER;
+		case EGroupTools: return STR_GROUP_TOOLS;
+		case EGroupContinue: return STR_TILE_CONTINUE;
+		default: return splitByKind() ? STR_GROUP_DS : STR_GROUP_ALL;
+	}
+}
+
+// "ROM hacks", "romhacks" and "rom-hacks" are all the same
+static GameGroup folderKind(const char *name, GameGroup parent) {
+	std::string plain;
+	for (const char *c = name; *c; c++) {
+		if (*c != ' ' && *c != '-' && *c != '_')
+			plain += tolower(*c);
+	}
+	if (plain == "romhacks" || plain == "romhack" || plain == "hacks") return EGroupRomHacks;
+	if (plain == "tools") return EGroupTools;
+	return parent;
+}
+
+static GameGroup fileKind(const char *name, GameGroup folder) {
+	if (folder != EGroupDS) return folder;
+	if (extension(name, {".agb", ".gba", ".mb"})) return EGroupGBA;
+	if (extension(name, {".nds", ".ndz", ".dsi", ".ids", ".srl", ".app", ".argv"})) return EGroupDS;
+	return EGroupOther;
+}
+
+static void sortByGroup(std::vector<DirEntry> &entries) {
+	std::sort(entries.begin(), entries.end(), [](const DirEntry &lhs, const DirEntry &rhs) {
+			const GameGroup lhsGroup = groupOf(lhs), rhsGroup = groupOf(rhs);
+			return lhsGroup != rhsGroup ? lhsGroup < rhsGroup : lhs.rank < rhs.rank;
+		});
+}
+
+static void splitInGroups(std::vector<DirEntry> &entries) {
+	CIniFile favouritesIni(favouritesIniPath);
+	favouritesIni.GetStringVector("FAVOURITES", orderListKey(), favourites, ':');
+	const std::set<std::string> keys(favourites.begin(), favourites.end());
+
+	for (uint i = 0; i < entries.size(); i++) {
+		entries[i].rank = i;
+		entries[i].favourite = !keys.empty() && keys.count(entryKey(entries[i]));
+	}
+	sortByGroup(entries);
+}
+
+// With the tiles, dirContents only has the entries of the open group. All of them are here, in the
+// order of the one row.
+static std::vector<DirEntry> allEntries;
+static int openGroup = -1; // A GameGroup, or -1 for the tiles
+static int openGroupDevice = -1;
+static int groupPosition[MAX_GROUP_TILES] = {0}; // Where the cursor was in each group
+
+static const size_t maxContinueGames = 10;
+static std::vector<std::string> continueKeys; // entryKey() of the games played last, newest first
+static bool startOnContinue = false; // Until a tile is opened
+static bool quickStart = false; // Start the game under the cursor as soon as the row is ready
+
+// Games that were moved or deleted stay in the saved list, but aren't in allEntries
+static void readContinueGames() {
+	CIniFile recentlyPlayedIni(recentlyPlayedIniPath);
+	std::vector<std::string> recentlyPlayed;
+	recentlyPlayedIni.GetStringVector("RECENT", orderListKey(), recentlyPlayed, ':');
+
+	std::set<std::string> games;
+	if (!recentlyPlayed.empty()) {
+		for (const DirEntry &entry : allEntries) {
+			if (entry.kind != EGroupTools)
+				games.insert(entryKey(entry));
+		}
+	}
+	continueKeys.clear();
+	for (const std::string &key : recentlyPlayed) {
+		if (continueKeys.size() == maxContinueGames) break;
+		if (games.erase(key))
+			continueKeys.push_back(key);
+	}
+}
+
+// The name of the game played last, cut off to fit
+static std::string continueName(int width) {
+	if (continueKeys.empty()) return "";
+	std::string name = continueKeys[0].substr(continueKeys[0].find_last_of('/') + 1);
+	name = name.substr(0, name.find_last_of('.'));
+	if (calcSmallFontWidth(name) <= width) return name;
+	do {
+		while (name.size() > 1 && (name.back() & 0xC0) == 0x80) // The rest of a UTF-8 character
+			name.pop_back();
+		name.pop_back();
+	} while (!name.empty() && calcSmallFontWidth(name + "...") > width);
+	return name + "...";
+}
+
+static int groupSize(int group) {
+	if (group == EGroupContinue) return continueKeys.size();
+	return std::count_if(allEntries.begin(), allEntries.end(), [&](const DirEntry &e) { return groupOf(e) == group; });
+}
+
+static void showOpenGroup(std::vector<DirEntry> &entries) {
+	entries.clear();
+	if (openGroup == EGroupContinue) {
+		for (const std::string &key : continueKeys) {
+			const auto it = std::find_if(allEntries.begin(), allEntries.end(), [&](const DirEntry &e) { return entryKey(e) == key; });
+			if (it != allEntries.end())
+				entries.push_back(*it);
+		}
+	} else {
+		for (const DirEntry &entry : allEntries) {
+			if (groupOf(entry) == openGroup)
+				entries.push_back(entry);
+		}
+	}
+	file_count = entries.size();
+}
+
+static int firstOfGroup(const std::vector<DirEntry> &entries, GameGroup group) {
+	const auto it = std::find_if(entries.begin(), entries.end(), [&](const DirEntry &e) { return groupOf(e) == group; });
+	return it == entries.end() ? 0 : it - entries.begin();
+}
+
+// The first entry of the next or previous group, going round at the ends
+static int neighbourGroup(const std::vector<DirEntry> &entries, int idx, bool forward) {
+	const int count = entries.size();
+	if (idx >= count) // On an empty box
+		return forward ? 0 : firstOfGroup(entries, groupOf(entries.back()));
+	const GameGroup group = groupOf(entries[idx]);
+	const int step = forward ? 1 : count - 1;
+	for (int i = (idx + step) % count; i != idx; i = (i + step) % count) {
+		if (groupOf(entries[i]) != group)
+			return firstOfGroup(entries, groupOf(entries[i]));
+	}
+	return firstOfGroup(entries, group);
+}
+
+// Adds the entry to the favourites or takes it out, and returns where the cursor should go:
+// to the next game, so that several can be done in a row.
+static int toggleFavourite(std::vector<DirEntry> &entries, int idx) {
+	const std::string key = entryKey(entries[idx]);
+	const GameGroup group = groupOf(entries[idx]);
+	std::string nextKey = key;
+	if (tilesEnabled() && openGroup == EGroupContinue)
+		; // It stays in this list
+	else if (idx + 1 < (int)entries.size() && groupOf(entries[idx + 1]) == group)
+		nextKey = entryKey(entries[idx + 1]);
+	else if (idx > 0 && groupOf(entries[idx - 1]) == group)
+		nextKey = entryKey(entries[idx - 1]);
+
+	const bool favourite = !entries[idx].favourite;
+	entries[idx].favourite = favourite;
+	groupMessage = favourite ? STR_FAVOURITE_ADDED : STR_FAVOURITE_REMOVED;
+	groupMessageFrames = 120;
+
+	favourites.erase(std::remove(favourites.begin(), favourites.end(), key), favourites.end());
+	if (favourite)
+		favourites.push_back(key);
+	mkdir(sys().isRunFromSD() ? "sd:/_nds/TWiLightMenu/extras" : "fat:/_nds/TWiLightMenu/extras", 0777);
+	CIniFile favouritesIni(favouritesIniPath);
+	favouritesIni.SetStringVector("FAVOURITES", orderListKey(), favourites, ':');
+	favouritesIni.SaveIniFile(favouritesIniPath);
+
+	if (tilesEnabled()) {
+		for (DirEntry &entry : allEntries) {
+			if (entryKey(entry) == key)
+				entry.favourite = favourite;
+		}
+		sortByGroup(allEntries);
+		showOpenGroup(entries);
+	} else {
+		sortByGroup(entries);
+	}
+	const auto it = std::find_if(entries.begin(), entries.end(), [&](const DirEntry &e) { return entryKey(e) == nextKey; });
+	return it == entries.end() ? 0 : it - entries.begin();
+}
+
+// Draws the title of the entry under the cursor. Below it come the name of its group and the one
+// that down jumps to, on the two sides of the start button.
+static void gridTitleUpdate(const std::vector<DirEntry> &entries) {
+	const int idx = CURPOS + PAGENUM * 40;
+	titleUpdate(entries[idx].isDirectory, entries[idx].name, CURPOS);
+	// The macro mode has the page buttons in that place, and the Saturn theme has no room
+	if (!groupsEnabled() || ms().macroMode || ms().theme == TWLSettings::EThemeSaturn) return;
+
+	const GameGroup group = groupOf(entries[idx]);
+	std::string left = groupName(group);
+	std::string right;
+	if (tilesEnabled()) {
+		left = groupName((GameGroup)openGroup);
+		right = STR_B_BACK;
+	} else {
+		const GameGroup next = groupOf(entries[neighbourGroup(entries, idx, true)]);
+		if (next != group)
+			right = groupName(next) + " ↓";
+	}
+	if (groupMessageFrames > 0) {
+		left = groupMessage;
+		right = STR_GROUP_FAVOURITES;
+	}
+	if (ms().theme == TWLSettings::EThemeHBL) {
+		// The page buttons are on both sides here
+		printSmall(false, 0, 174, groupMessageFrames > 0 ? left + " " + right : left, Alignment::center, FontPalette::overlay);
+		return;
+	}
+	printSmall(false, 6, 154, left, Alignment::left, FontPalette::overlay);
+	printSmall(false, 256 - 6, 154, right, Alignment::right, FontPalette::overlay);
+}
+
 bool dirEntryPredicate(const DirEntry &lhs, const DirEntry &rhs) {
 	if (lhs.isDirectory && !lhs.customPos && !rhs.isDirectory) {
 		return true;
@@ -276,13 +602,131 @@ void updateDirectoryContents(vector<DirEntry> &dirContents) {
 	pageLoaded[PAGENUM] = true;
 }
 
+// .md is also used for text files
+static bool isMegaDriveRom(const char *filePath) {
+	FILE* mdFile = fopen(filePath, "rb");
+	if (!mdFile) return true;
+
+	u8 segaEntryPointReversed[4] = {0};
+	u8 segaEntryPointU8[4] = {0};
+	u32 segaEntryPoint = 0;
+	fseek(mdFile, 4, SEEK_SET);
+	fread(&segaEntryPointReversed, 1, 4, mdFile);
+	for (int i = 0; i < 4; i++) {
+		segaEntryPointU8[3-i] = segaEntryPointReversed[i];
+	}
+	tonccpy(&segaEntryPoint, segaEntryPointU8, 4);
+
+	char segaString[5] = {0};
+	fseek(mdFile, 0x100, SEEK_SET);
+	fread(segaString, 1, 4, mdFile);
+	fclose(mdFile);
+
+	return (segaEntryPointReversed[0] == 0) && ((strcmp(segaString, "SEGA") == 0) || ((segaEntryPoint >= 8) && (segaEntryPoint < 0x3FFFFF)));
+}
+
+// FAT attributes of the entry that the next readdir() will return
+static int nextEntryAttributes(DIR *pdir) {
+	// Get FAT attrs, this is equivalent to FAT_getAttr(pent->d_name)
+	// but much quicker since we don't have to search the filesystem
+	// for the name.
+	// It's also *very* heavily dependant on internal libfat structs
+	// being exactly as they are now.
+	static_assert(_LIBFAT_MAJOR_ == 1 && _LIBFAT_MINOR_ == 1 && _LIBFAT_PATCH_ == 5, "libfat updated! Check that this is still correct");
+
+	// state->currentEntry.entryData[DIR_ENTRY_attributes]
+	u8 *state = (u8 *)pdir->dirData->dirStruct;
+	return state[4 + 0xB];
+}
+
+static bool isListedIn(const char *name, std::initializer_list<const char *> list) {
+	for (const char *item : list) {
+		if (strcasecmp(name, item) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool skipFolderInAllGames(const char *name, bool inRoot) {
+	// "Nintendo 3DS" holds the 3DS's own installed titles, as .app files
+	if (name[0] == '_' || name[0] == '.' || isListedIn(name, {"saves", "ramdisks", "System Volume Information", "Nintendo 3DS"}))
+		return true;
+	// A DSi NAND's system folders, which hiyaCFW puts on the SD card, and the camera's photos
+	return inRoot && isListedIn(name, {"title", "ticket", "sys", "shared1", "shared2", "import", "progress", "tmp",
+						"photo", "private", "DCIM", "hiya"});
+}
+
+static bool skipFileInAllGames(const char *name, bool inRoot) {
+	// These start the menu itself
+	if (inRoot && isListedIn(name, {"boot.nds", "ntrboot.nds", "_picoboot.nds", "hiya.dsi", "bootcode.dsi", "unlaunch.dsi", "SaigeCFW-emulator.nds"}))
+		return true;
+	const int romType = launcherRomType(name);
+	return romType == 19 || romType == 20; // Videos and images
+}
+
+static void addAllGames(std::vector<DirEntry> &dirContents, const std::vector<std::string_view> &extensionList) {
+	const int maxGames = (dsiFeatures() || sys().dsDebugRam()) ? 2000 : 512;
+	const size_t maxFolders = 2000;
+	const size_t maxPathLength = 240; // The launch code uses 256 byte buffers
+
+	backFound = false;
+	gameFolders.push_back(deviceRoot());
+	gameFolderKinds.push_back(EGroupDS);
+
+	// One folder is open at a time, and the folders found in it wait at the end of gameFolders
+	for (size_t folder = 0; folder < gameFolders.size() && file_count < maxGames; folder++) {
+		const std::string folderPath = gameFolders[folder];
+		DIR *pdir = opendir(folderPath.c_str());
+		if (pdir == nullptr) {
+			if (folder == 0)
+				printSmall(false, 4, 4, STR_UNABLE_TO_OPEN_DIRECTORY);
+			continue;
+		}
+
+		while (file_count < maxGames) {
+			bgOperations(false);
+
+			// Has to be done before readdir
+			const int attrs = ms().showHidden ? 0 : nextEntryAttributes(pdir);
+			dirent *pent = readdir(pdir);
+			if (pent == nullptr)
+				break;
+
+			if (!ms().showHidden && (attrs & ATTR_HIDDEN || pent->d_name[0] == '.'))
+				continue;
+
+			const std::string entryPath = pathInFolder(folderPath, pent->d_name);
+			if (entryPath.size() > maxPathLength)
+				continue;
+
+			if (pent->d_type == DT_DIR) {
+				if (gameFolders.size() < maxFolders && !skipFolderInAllGames(pent->d_name, folder == 0)) {
+					gameFolders.push_back(entryPath);
+					gameFolderKinds.push_back(folderKind(pent->d_name, gameFolderKinds[folder]));
+				}
+			} else if (nameEndsWith(pent->d_name, extensionList) && !skipFileInAllGames(pent->d_name, folder == 0)
+					&& (!extension(pent->d_name, {".md"}) || isMegaDriveRom(entryPath.c_str()))) {
+				dirContents.emplace_back(pent->d_name, false, file_count, false);
+				dirContents.back().folder = folder;
+				dirContents.back().kind = fileKind(pent->d_name, gameFolderKinds[folder]);
+				file_count++;
+			}
+		}
+		closedir(pdir);
+	}
+	logPrint("All games list: %d games, %d folders\n", file_count, (int)gameFolders.size());
+}
+
 void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<std::string_view> extensionList = {}) {
 	dirContents.clear();
+	gameFolders.clear();
+	gameFolderKinds.clear();
+	currentGameFolder = -1;
 
 	file_count = 0;
 	fileStartPos = 0;
 
-	if (access("dirInfo.twlm.ini", F_OK) == 0) {
+	if (!ms().allGamesList && access("dirInfo.twlm.ini", F_OK) == 0) {
 		dirInfoIniFound = true;
 
 		for (int i = 0; i < (int)sizeof(pageLoaded); i++) {
@@ -297,13 +741,15 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 		dirInfoIniFound = false;
 	}
 
-	DIR *pdir = opendir(".");
+	int backPos = 0;
+	DIR *pdir = ms().allGamesList ? nullptr : opendir(".");
 
-	if (pdir == nullptr) {
+	if (ms().allGamesList) {
+		addAllGames(dirContents, extensionList);
+	} else if (pdir == nullptr) {
 		printSmall(false, 4, 4, STR_UNABLE_TO_OPEN_DIRECTORY);
 	} else {
 		backFound = false;
-		int backPos = 0;
 		while (1) {
 			bgOperations(false);
 
@@ -311,16 +757,7 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 			// the internal state's DIR_ENTRY for the next time
 			int attrs = 0;
 			if (!ms().showHidden) {
-				// Get FAT attrs, this is equivalent to FAT_getAttr(pent->d_name)
-				// but much quicker since we don't have to search the filesystem
-				// for the name.
-				// It's also *very* heavily dependant on internal libfat structs
-				// being exactly as they are now.
-				static_assert(_LIBFAT_MAJOR_ == 1 && _LIBFAT_MINOR_ == 1 && _LIBFAT_PATCH_ == 5, "libfat updated! Check that this is still correct");
-
-				// state->currentEntry.entryData[DIR_ENTRY_attributes]
-				u8 *state = (u8 *)pdir->dirData->dirStruct;
-				attrs = state[4 + 0xB];
+				attrs = nextEntryAttributes(pdir);
 			}
 
 			dirent *pent = readdir(pdir);
@@ -351,28 +788,8 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 			if (emplaceBackDirContent) {
 				if (pent->d_type != DT_DIR) {
 					if (extension(pent->d_name, {".md"})) {
-						FILE* mdFile = fopen(pent->d_name, "rb");
-						if (mdFile) {
-							u8 segaEntryPointReversed[4] = {0};
-							u8 segaEntryPointU8[4] = {0};
-							u32 segaEntryPoint = 0;
-							fseek(mdFile, 4, SEEK_SET);
-							fread(&segaEntryPointReversed, 1, 4, mdFile);
-							for (int i = 0; i < 4; i++) {
-								segaEntryPointU8[3-i] = segaEntryPointReversed[i];
-							}
-							tonccpy(&segaEntryPoint, segaEntryPointU8, 4);
-
-							char segaString[5] = {0};
-							fseek(mdFile, 0x100, SEEK_SET);
-							fread(segaString, 1, 4, mdFile);
-							fclose(mdFile);
-
-							if (!((segaEntryPointReversed[0] == 0) && ((strcmp(segaString, "SEGA") == 0) || ((segaEntryPoint >= 8) && (segaEntryPoint < 0x3FFFFF))))) {
-								// Invalid string or entry point found
-								continue;
-							}
-						}
+						if (!isMegaDriveRom(pent->d_name))
+							continue;
 					} else if (!ms().macroMode && extension(pent->d_name, {"_bot.gif", "_bot.bmp", "_bot.png"})) {
 						// Do not show bottom screen images seperately if macro mode is turned off
 						continue;
@@ -386,6 +803,10 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 					fileStartPos++;
 			}
 		}
+		closedir(pdir);
+	}
+
+	if (ms().allGamesList || pdir != nullptr) {
 		recalculateBoxesCount();
 
 		if (ms().sortMethod == TWLSettings::ESortAlphabetical) { // Alphabetical
@@ -394,19 +815,8 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 		} else if (ms().sortMethod == TWLSettings::ESortRecent) { // Recent
 			CIniFile recentlyPlayedIni(recentlyPlayedIniPath);
 			std::vector<std::string> recentlyPlayed;
-			getcwd(path, PATH_MAX);
-			recentlyPlayedIni.GetStringVector("RECENT", path, recentlyPlayed, ':');
-
-			int i = 0;
-			for (const std::string &recentlyPlayedName : recentlyPlayed) {
-				for (DirEntry &dirEntry : dirContents) {
-					if (recentlyPlayedName == dirEntry.name) {
-						dirEntry.position = i++;
-						dirEntry.customPos = true;
-						break;
-					}
-				}
-			}
+			recentlyPlayedIni.GetStringVector("RECENT", orderListKey(), recentlyPlayed, ':');
+			applySavedOrder(dirContents, recentlyPlayed);
 			sort(dirContents.begin(), dirContents.end(), dirEntryPredicate);
 			logPrint("Recent");
 		} else if (ms().sortMethod == TWLSettings::ESortMostPlayed) { // Most Played
@@ -414,7 +824,7 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 
 			getcwd(path, PATH_MAX);
 			for (DirEntry &dirEntry : dirContents) {
-				dirEntry.position = timesPlayedIni.GetInt(path, dirEntry.name, 0);
+				dirEntry.position = timesPlayedIni.GetInt(dirEntry.folder < 0 ? path : gameFolders[dirEntry.folder], dirEntry.name);
 			}
 
 			std::sort(dirContents.begin(), dirContents.end(), [](const DirEntry &lhs, const DirEntry &rhs) {
@@ -448,26 +858,23 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 		} else if (ms().sortMethod == TWLSettings::ESortCustom) { // Custom
 			CIniFile gameOrderIni(gameOrderIniPath);
 			std::vector<std::string> gameOrder;
-			getcwd(path, PATH_MAX);
-			gameOrderIni.GetStringVector("ORDER", path, gameOrder, ':');
-
-			for (uint i = 0; i < gameOrder.size(); i++) {
-				for (DirEntry &dirEntry : dirContents) {
-					if (gameOrder[i] == dirEntry.name) {
-						dirEntry.position = i;
-						dirEntry.customPos = true;
-						break;
-					}
-				}
-			}
+			gameOrderIni.GetStringVector("ORDER", orderListKey(), gameOrder, ':');
+			applySavedOrder(dirContents, gameOrder);
 			sort(dirContents.begin(), dirContents.end(), dirEntryPredicate);
 			logPrint("Custom");
+		}
+		if (groupsEnabled())
+			splitInGroups(dirContents);
+		if (tilesEnabled()) {
+			allEntries.swap(dirContents);
+			readContinueGames();
+			showOpenGroup(dirContents);
+			recalculateBoxesCount();
 		}
 		logPrint("\n\n");
 		if (backFound) {
 			dirContents.insert(dirContents.begin(), {"..", true, backPos, false});
 		}
-		closedir(pdir);
 	}
 }
 
@@ -475,6 +882,7 @@ bool nowLoadingDisplaying = false;
 
 void displayNowLoading(void) {
 	displayGameIcons = false;
+	groupTilesShown = false;
 	fadeType = true; // Fade in from white
 	std::string msg;
 	printLarge(false, 0, 88, STR_NOW_LOADING, Alignment::center);
@@ -522,7 +930,7 @@ static void refreshGridIcons(const std::vector<DirEntry> &entries, int centre, b
 			break;
 		if (waitVBlank)
 			bgOperations(true);
-		iconUpdate(entries[idx].isDirectory, entries[idx].name.c_str(), pos);
+		gridIconUpdate(entries[idx], pos);
 	}
 }
 
@@ -545,8 +953,7 @@ static void moveHeldCursor(bool right, const std::vector<DirEntry> &entries) {
 	// Same one-entry refresh as moveCursor, including the clamp to 39.
 	const int pos = CURPOS + (right ? ICON_GRID_MAX_OFFSET : -ICON_GRID_MAX_OFFSET);
 	if (pos >= 0 && pos <= 39 && pos + PAGENUM * 40 < (int)entries.size()) {
-		iconUpdate(entries[pos + PAGENUM * 40].isDirectory,
-				   entries[pos + PAGENUM * 40].name.c_str(), pos);
+		gridIconUpdate(entries[pos + PAGENUM * 40], pos);
 	}
 
 	titleboxXdest[ms().secondaryDevice] = CURPOS * titleboxXspacing;
@@ -556,7 +963,7 @@ static void moveHeldCursor(bool right, const std::vector<DirEntry> &entries) {
 	settingsChanged = true;
 }
 
-void moveCursor(bool right, const std::vector<DirEntry> dirContents, int maxEntry = 0xFFFF) {
+void moveCursor(bool right, const std::vector<DirEntry> &dirContents, int maxEntry = 0xFFFF) {
 	if ((right && CURPOS >= last_used_box) || (!right && CURPOS <= 0)) {
 		if (ms().theme != TWLSettings::EThemeSaturn && !edgeBumpSoundPlayed)
 			snd().playWrong();
@@ -587,9 +994,7 @@ void moveCursor(bool right, const std::vector<DirEntry> dirContents, int maxEntr
 			if (CURPOS + PAGENUM * 40 < (int)dirContents.size()) {
 				if (ms().theme != TWLSettings::EThemeSaturn)
 					currentBg = 1;
-				titleUpdate(dirContents[CURPOS + PAGENUM * 40].isDirectory,
-							dirContents[CURPOS + PAGENUM * 40].name,
-							CURPOS);
+				gridTitleUpdate(dirContents);
 			} else {
 				if (ms().theme != TWLSettings::EThemeSaturn)
 					currentBg = 0;
@@ -614,9 +1019,7 @@ void moveCursor(bool right, const std::vector<DirEntry> dirContents, int maxEntr
 		// carried entry (pos == 40) or run off the end (pos == 41/42).
 		int pos = CURPOS + (right ? ICON_GRID_MAX_OFFSET : -ICON_GRID_MAX_OFFSET);
 		if (pos >= 0 && pos <= 39 && pos + PAGENUM * 40 < (int)dirContents.size()) {
-			iconUpdate(dirContents[pos + PAGENUM * 40].isDirectory,
-						dirContents[pos + PAGENUM * 40].name.c_str(),
-						pos);
+			gridIconUpdate(dirContents[pos + PAGENUM * 40], pos);
 		}
 
 		bgOperations(false);
@@ -2663,8 +3066,9 @@ bool selectMenu(void) {
 	resumeRotatingCubesVideo();
 	int maxCursors = 0;
 	int selCursorPosition = 0;
-	int assignedOp[5] = {-1};
+	int assignedOp[6] = {-1};
 	int selIconYpos = 96;
+	int selIconYspacing = 28;
 	if (ms().kioskMode) {
 		if (dsiFeatures() && (bothSDandFlashcard() || !flashcardFound())) {
 			for (int i = 0; i < 3; i++) {
@@ -2729,6 +3133,15 @@ bool selectMenu(void) {
 				maxCursors = 2;
 			}
 		}
+
+		// SaigeCFW: the DS Classic Menu goes above the manual. graphics.cpp draws the icons at the same places.
+		assignedOp[maxCursors] = 5;
+		assignedOp[++maxCursors] = 4;
+		selIconYpos -= 14;
+		if (maxCursors == 4) { // Five lines need to be closer together
+			selIconYpos = 34;
+			selIconYspacing = 25;
+		}
 	}
 	if (ms().theme == TWLSettings::EThemeSaturn) {
 		while (!screenFadedIn()) { bgOperations(true); }
@@ -2744,7 +3157,7 @@ bool selectMenu(void) {
 		FontPalette pal = FontPalette::dialog;
 		clearText();
 		printSmall(false, 0, (ms().theme == TWLSettings::EThemeSaturn ? 8 : 16), STR_SELECT_MENU, Alignment::center, pal);
-		printSmall(false, ms().rtl() ? 256 - 24: 24, -2 + textYpos + (28 * selCursorPosition), ms().rtl() ? "<" : ">", align, pal);
+		printSmall(false, ms().rtl() ? 256 - 24: 24, -2 + textYpos + (selIconYspacing * selCursorPosition), ms().rtl() ? "<" : ">", align, pal);
 		for (int i = 0; i <= maxCursors; i++) {
 			if (assignedOp[i] == 0) {
 				printSmall(false, textXpos, textYpos, (ms().consoleModel < 2) ? STR_DSI_MENU : STR_3DS_HOME_MENU, align, pal);
@@ -2761,11 +3174,13 @@ bool selectMenu(void) {
 					printSmall(false, textXpos, textYpos, (REG_SCFG_MC == 0x11) ? STR_NO_SLOT_1 : STR_LAUNCH_SLOT_1, align, pal);
 				}
 			} else if (assignedOp[i] == 3) {
-				printSmall(false, textXpos, textYpos, "Start GBA Mode", align, pal);
+				printSmall(false, textXpos, textYpos, "Start GBA mode", align, pal);
 			} else if (assignedOp[i] == 4) {
 				printSmall(false, textXpos, textYpos, STR_OPEN_MANUAL, align, pal);
+			} else if (assignedOp[i] == 5) {
+				printSmall(false, textXpos, textYpos, STR_DS_CLASSIC_MENU, align, pal);
 			}
-			textYpos += 28;
+			textYpos += selIconYspacing;
 		}
 		printSmall(false, 0, (ms().theme == TWLSettings::EThemeSaturn ? 164 : 160), STR_SELECT_B_BACK_A_SELECT, Alignment::center, pal);
 		updateText(false);
@@ -2814,6 +3229,9 @@ bool selectMenu(void) {
 			case 4:
 				launchManual();
 				break;
+			case 5:
+				launchDsClassicMenu();
+				break;
 			}
 		}
 		if ((pressed & KEY_B) || (pressed & KEY_SELECT)) {
@@ -2842,7 +3260,7 @@ bool selectMenu(void) {
 	return false;
 }
 
-void getFileInfo(SwitchState scrn, vector<vector<DirEntry>> dirContents, bool reSpawnBoxes) {
+void getFileInfo(SwitchState scrn, const vector<vector<DirEntry>> &dirContents, bool reSpawnBoxes) {
 	if (nowLoadingDisplaying) {
 		clearText();
 		showProgressBar = true;
@@ -2855,6 +3273,7 @@ void getFileInfo(SwitchState scrn, vector<vector<DirEntry>> dirContents, bool re
 		if (i + PAGENUM * 40 < file_count) {
 			isDirectory[i] = dirContents[scrn][i + PAGENUM * 40].isDirectory;
 			const std::string &std_romsel_filename = dirContents[scrn][i + PAGENUM * 40].name;
+			enterEntryFolder(dirContents[scrn][i + PAGENUM * 40]);
 			getGameInfo(isDirectory[i], std_romsel_filename.c_str(), i);
 
 			if (isDirectory[i]) {
@@ -2932,7 +3351,7 @@ static constexpr int MOVE_PAGE_DWELL = 45;	// frames pinned at an edge before it
 struct MoveModeState {
 	int orgPage;
 	int orgCursorPosition;
-	DirEntry entry;	// copy of the carried entry, to re-find it after a page flip
+	std::string entryKey;	// identifies the carried entry, to re-find it after a page flip
 };
 
 // Inverse of the move-mode row layout: display slot p is drawn at
@@ -2977,6 +3396,7 @@ static MoveModeState beginMoveMode(SwitchState scrn, const std::vector<std::vect
 
 	movingAppIsDir = dirContents[scrn][movingApp].isDirectory;
 
+	enterEntryFolder(dirContents[scrn][movingApp]);
 	getGameInfo(dirContents[scrn][movingApp].isDirectory,
 				dirContents[scrn][movingApp].name.c_str(), -1);
 	iconUpdate(dirContents[scrn][movingApp].isDirectory,
@@ -2998,7 +3418,7 @@ static MoveModeState beginMoveMode(SwitchState scrn, const std::vector<std::vect
 
 	showMovingArrow = true;
 
-	return {PAGENUM, CURPOS, dirContents[scrn][movingApp]};
+	return {PAGENUM, CURPOS, entryKey(dirContents[scrn][movingApp])};
 }
 
 // Flip a page while still carrying an app. landAtEnd puts the cursor on the last
@@ -3035,9 +3455,9 @@ static bool moveModePageFlip(bool forward, bool landAtEnd, SwitchState scrn,
 	// mid-carry could shift or remove the entry, and reordering the wrong file
 	// would be worse than abandoning the move.
 	if (movingApp >= (int)dirContents[scrn].size()
-			|| dirContents[scrn][movingApp].name != mv.entry.name) {
+			|| entryKey(dirContents[scrn][movingApp]) != mv.entryKey) {
 		const auto it = std::find_if(dirContents[scrn].begin(), dirContents[scrn].end(),
-			[&](const DirEntry &e) { return e.name == mv.entry.name; });
+			[&](const DirEntry &e) { return entryKey(e) == mv.entryKey; });
 		movingApp = (it == dirContents[scrn].end()) ? -1 : (int)(it - dirContents[scrn].begin());
 	}
 
@@ -3085,6 +3505,21 @@ static void endMoveMode(SwitchState scrn, std::vector<std::vector<DirEntry>> &di
 	}
 	movingAppXpos = MOVE_HELD_X;
 
+	if (movingApp != -1 && groupsEnabled()) {
+		// It can only move within its own group, so put it at the nearest end of that
+		const GameGroup group = groupOf(dirContents[scrn][movingApp]);
+		const int first = firstOfGroup(dirContents[scrn], group);
+		const int last = first - 1 + std::count_if(dirContents[scrn].begin(), dirContents[scrn].end(),
+			[&](const DirEntry &e) { return groupOf(e) == group; });
+		const int dest = std::clamp(CURPOS + PAGENUM * 40, first, last);
+		if (dest / 40 == PAGENUM) {
+			CURPOS = dest % 40;
+		} else {
+			snd().playWrong();
+			movingApp = -1; // None of the group is on this page: leave it where it was
+		}
+	}
+
 	if (movingApp != -1 && ((PAGENUM != mv.orgPage) || (CURPOS != mv.orgCursorPosition))) {
 		currentBg = 1;
 		writeBannerText(STR_PLEASE_WAIT, STR_PLEASE_WAIT);
@@ -3096,19 +3531,26 @@ static void endMoveMode(SwitchState scrn, std::vector<std::vector<DirEntry>> &di
 		dirContents[scrn].erase(dirContents[scrn].begin() + movingApp);
 		dirContents[scrn].insert(dirContents[scrn].begin() + dest, entry);
 
-		std::vector<std::string> dirNames(dirContents[scrn].size());
-		for (uint i = 0; i < dirContents[scrn].size(); i++) {
-			dirNames[i] = dirContents[scrn][i].name;
+		if (tilesEnabled()) {
+			// The other groups stay as they are
+			std::copy(dirContents[scrn].begin(), dirContents[scrn].end(), allEntries.begin() + firstOfGroup(allEntries, (GameGroup)openGroup));
+		}
+		std::vector<DirEntry> &ordered = tilesEnabled() ? allEntries : dirContents[scrn];
+		std::vector<std::string> dirNames(ordered.size());
+		for (uint i = 0; i < ordered.size(); i++) {
+			dirNames[i] = entryKey(ordered[i]);
+			ordered[i].rank = i;
 		}
 
 		CIniFile gameOrderIni(gameOrderIniPath);
-		getcwd(path, PATH_MAX);
-		gameOrderIni.SetStringVector("ORDER", path, dirNames, ':');
+		gameOrderIni.SetStringVector("ORDER", orderListKey(), dirNames, ':');
 		gameOrderIni.SaveIniFile(gameOrderIniPath);
 
 		// Every per-slot cache (titles, banners, box art) is indexed by grid slot, so
 		// the whole page has to be re-read once the entries have shifted.
 		getFileInfo(scrn, dirContents, false);
+	} else if (groupsEnabled()) {
+		refreshGridIcons(scrn, dirContents, CURPOS, false); // The cursor may have been put back
 	}
 
 	movingApp = -1;
@@ -3116,7 +3558,7 @@ static void endMoveMode(SwitchState scrn, std::vector<std::vector<DirEntry>> &di
 	titleboxXdest[ms().secondaryDevice] = titleboxXpos[ms().secondaryDevice] = CURPOS * titleboxXspacing;
 }
 
-static bool previousPage(SwitchState scrn, vector<vector<DirEntry>> dirContents) {
+static bool previousPage(SwitchState scrn, const vector<vector<DirEntry>> &dirContents) {
 	if (CURPOS == 0 && !showLshoulder) {
 		snd().playWrong();
 		return false;
@@ -3161,7 +3603,7 @@ static bool previousPage(SwitchState scrn, vector<vector<DirEntry>> dirContents)
 	return showLshoulder;
 }
 
-static bool nextPage(SwitchState scrn, vector<vector<DirEntry>> dirContents) {
+static bool nextPage(SwitchState scrn, const vector<vector<DirEntry>> &dirContents) {
 	if (CURPOS == (file_count - 1) - PAGENUM * 40 && !showRshoulder) {
 		snd().playWrong();
 		return false;
@@ -3212,10 +3654,522 @@ static bool nextPage(SwitchState scrn, vector<vector<DirEntry>> dirContents) {
 	return showRshoulder;
 }
 
+// Puts the cursor on an entry of any page. Returns whether the page has to be loaded, which is
+// also the case if the order of the entries has changed.
+static bool goToEntry(SwitchState scrn, const vector<vector<DirEntry>> &dirContents, int idx, bool orderChanged) {
+	const bool loadPage = orderChanged || idx / 40 != PAGENUM;
+	const bool fade = ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL;
+
+	if (fade) {
+		fadeType = false; // Fade to white
+		for (int i = 0; i < 6; i++) {
+			bgOperations(true);
+		}
+	}
+	PAGENUM = idx / 40;
+	CURPOS = idx % 40;
+	titleboxXpos[ms().secondaryDevice] = titleboxXdest[ms().secondaryDevice] = CURPOS * titleboxXspacing;
+	titlewindowXpos[ms().secondaryDevice] = titlewindowXdest[ms().secondaryDevice] = CURPOS * 5;
+	if (fade) whiteScreen = true;
+	if (ms().showBoxArt)
+		clearBoxArt(); // Clear box art
+	boxArtLoaded = false;
+	bannerTextShown = false;
+	resumeRotatingCubesVideo();
+	shouldersRendered = false;
+	currentBg = 0;
+	showSTARTborder = false;
+	stopSoundPlayed = false;
+	clearText();
+	updateText(false);
+	settingsChanged = true;
+	recalculateBoxesCount();
+	if (tilesEnabled() && openGroup < 0) {
+		// Nothing to load for the tiles
+	} else if (loadPage) {
+		displayNowLoading();
+	} else {
+		refreshGridIcons(scrn, dirContents, CURPOS, true);
+		whiteScreen = false;
+		fadeType = true; // Fade in from white
+	}
+	return loadPage;
+}
+
+// ---- The tiles ----
+
+static const std::string &emptyTileText(GameGroup group) {
+	switch (group) {
+		case EGroupContinue: return ms().updateRecentlyPlayedList ? STR_EMPTY_CONTINUE : STR_EMPTY_CONTINUE_OFF;
+		case EGroupFavourites: return STR_EMPTY_FAVOURITES;
+		case EGroupRomHacks: return STR_EMPTY_ROM_HACKS;
+		case EGroupTools: return STR_EMPTY_TOOLS;
+		default: return STR_EMPTY_GAMES;
+	}
+}
+
+static GameGroup tileGroups[MAX_GROUP_TILES];
+static int tileSizes[MAX_GROUP_TILES];
+
+// The button at the bottom of the tiles that opens the file transfer screen
+#define FILE_TRANSFER_APP "sd:/_nds/TWiLightMenu/filetransfer.nds"
+static int fileTransferTile = -1;
+
+static void launchFileTransfer() {
+	snd().playLaunch();
+	controlTopBright = true;
+
+	fadeType = false;		  // Fade to white
+	snd().fadeOutStream();
+	for (int i = 0; i < 60; i++) {
+		bgOperations(true);
+	}
+	snd().stopStream();
+	ms().saveSettings();
+	// Started in DSi mode, which it needs for WPA2 Wi-Fi. It comes back to the menu when closed.
+	const char *args[] = {FILE_TRANSFER_APP};
+	int err = runNdsFile(args[0], 1, args, sys().isRunFromSD(), true, true, false, true, true, false, -1, 0);
+	char text[32];
+	snprintf(text, sizeof(text), STR_START_FAILED_ERROR.c_str(), err);
+	groupTilesShown = false;
+	clearText();
+	fadeType = true;
+	printLarge(false, 4, 4, text);
+	updateText(false);
+	stop();
+}
+
+// Empty tiles are closer to the background
+static void setModernFill(GroupTile &tile, int number, bool faint) {
+	const TileColors &colors = tc().tiles();
+	const u16 fill[2] = {colors.fill[number][0], colors.fill[number][1]};
+	u16 mixed[2];
+	for (int i = 0; i < 2; i++) {
+		int color = 0;
+		for (int shift = 0; shift < 15; shift += 5) {
+			const int to = (colors.backdrop[i] >> shift) & 31, from = (fill[i] >> shift) & 31;
+			color |= (from + (faint ? (to - from) / 4 : 0)) << shift;
+		}
+		mixed[i] = color | BIT(15);
+	}
+	tile.top = mixed[0];
+	tile.bottom = mixed[1];
+}
+
+static void setUpTiles() {
+	// Deep colours if the theme's text is light, and pale ones if it is dark
+	static const u16 deep[MAX_GROUP_TILES][3] = { // Edge, fill, fill when selected
+		{RGB15(31, 21, 5), RGB15(12, 7, 1), RGB15(20, 12, 2)}, // Favourites: amber
+		{RGB15(10, 17, 31), RGB15(2, 5, 15), RGB15(4, 9, 25)}, // DS: blue
+		{RGB15(21, 13, 31), RGB15(8, 3, 14), RGB15(14, 6, 23)}, // GBA: purple
+		{RGB15(31, 12, 11), RGB15(13, 3, 3), RGB15(21, 5, 5)}, // ROM hacks: red
+		{RGB15(19, 21, 24), RGB15(6, 7, 9), RGB15(11, 12, 15)}, // Other games: grey
+		{RGB15(8, 25, 15), RGB15(1, 9, 6), RGB15(2, 15, 9)}, // Tools: green
+		{RGB15(8, 27, 30), RGB15(1, 9, 12), RGB15(2, 15, 19)}, // Continue: teal
+	};
+	static const u16 pale[MAX_GROUP_TILES][3] = {
+		{RGB15(26, 16, 3), RGB15(31, 28, 20), RGB15(31, 25, 12)},
+		{RGB15(6, 13, 27), RGB15(24, 27, 31), RGB15(18, 24, 31)},
+		{RGB15(15, 9, 26), RGB15(27, 25, 31), RGB15(24, 20, 31)},
+		{RGB15(26, 8, 7), RGB15(31, 25, 24), RGB15(31, 20, 19)},
+		{RGB15(13, 14, 16), RGB15(27, 27, 28), RGB15(23, 24, 25)},
+		{RGB15(4, 18, 10), RGB15(23, 30, 26), RGB15(17, 28, 21)},
+		{RGB15(3, 18, 21), RGB15(23, 30, 31), RGB15(16, 28, 30)},
+	};
+	const u16 text = tc().fontPaletteOverlay4();
+	const bool lightText = (text & 31) + ((text >> 5) & 31) + ((text >> 10) & 31) > 46;
+
+	groupTilesModern = tc().tiles().modern;
+	groupTilesRing = tc().tiles().ring;
+	groupTilesBackdrop[0] = groupTilesModern ? tc().tiles().backdrop[0] : lightText ? RGB15(0, 0, 2) : RGB15(28, 28, 29);
+	groupTilesBackdrop[1] = groupTilesModern ? tc().tiles().backdrop[1] : groupTilesBackdrop[0];
+
+	int count = 0;
+	for (int i = 0; i < MAX_GROUP_TILES - 1; i++) {
+		const int group = i == 0 ? (int)EGroupContinue : i - 1;
+		const int size = groupSize(group);
+		if (group == EGroupOther && size == 0)
+			continue; // The others also show when empty, to tell how to fill them
+		tileGroups[count] = (GameGroup)group;
+		tileSizes[count] = size;
+
+		// Continue is as wide as the screen. Below it are a row of three, and one of two wider ones or three.
+		GroupTile &tile = groupTiles[count];
+		const u16 *colors = lightText ? deep[group] : pale[group];
+		tile.edge = colors[0];
+		tile.fill = colors[1];
+		tile.fillSelected = colors[2];
+		setModernFill(tile, group, size == 0);
+		tile.y = count == 0 ? 4 : count < 4 ? 46 : 96;
+		tile.h = count == 0 ? 38 : 46;
+		count++;
+	}
+	// Only the group tiles share rows; the file transfer button is added after this
+	for (int i = 0; i < count; i++) {
+		const int columns = i == 0 ? 1 : i < 4 ? 3 : count - 4;
+		const int column = i == 0 ? 0 : (i - 1) % 3;
+		groupTiles[i].w = (256 - 2 * 6 - (columns - 1) * 6) / columns;
+		groupTiles[i].x = 6 + column * (groupTiles[i].w + 6);
+	}
+	fileTransferTile = -1;
+	if (isDSiMode() && sys().isRunFromSD() && access(FILE_TRANSFER_APP, F_OK) == 0) {
+		GroupTile &tile = groupTiles[count];
+		tile.x = 6;
+		tile.y = 146;
+		tile.w = 256 - 2 * 6;
+		tile.h = 24;
+		tile.edge = lightText ? RGB15(13, 16, 22) : RGB15(10, 12, 18);
+		tile.fill = lightText ? RGB15(4, 6, 11) : RGB15(26, 27, 29);
+		tile.fillSelected = lightText ? RGB15(8, 11, 19) : RGB15(21, 23, 28);
+		setModernFill(tile, 7, false);
+		tileGroups[count] = EGroupTools; // Not a group of games
+		tileSizes[count] = 1;
+		fileTransferTile = count++;
+	}
+	groupTileCount = count;
+	groupTileSelected = std::clamp(groupTileSelected, 0, count - 1);
+	for (int i = 0; i < count; i++) {
+		if (i != fileTransferTile && tileGroups[i] == ms().lastGameGroup)
+			groupTileSelected = i;
+	}
+	if (startOnContinue && tileSizes[0] > 0)
+		groupTileSelected = 0;
+}
+
+static void printTiles() {
+	clearText(false);
+	for (int i = 0; i < groupTileCount; i++) {
+		const GroupTile &tile = groupTiles[i];
+		const FontPalette ink = FontPalette::tile;
+		if (i == fileTransferTile) {
+			const int x = tile.x + (tile.w - calcSmallFontWidth(STR_TILE_FILE_TRANSFER) - 26) / 2;
+			printTileIcon(x, tile.y + 2, 'h', ink);
+			printSmall(false, x + 26, tile.y + 5, STR_TILE_FILE_TRANSFER, Alignment::left, ink);
+			continue;
+		}
+		const GameGroup group = tileGroups[i];
+		if (group == EGroupContinue) {
+			printTileIcon(tile.x + 9, tile.y + 9, 'g', ink);
+			printLarge(false, tile.x + 38, tile.y + 3, groupName(group), Alignment::left, ink);
+			printSmall(false, tile.x + 38, tile.y + 20, tileSizes[i] == 0 ? STR_TILE_EMPTY : continueName(tile.w - 46), Alignment::left, ink);
+			continue;
+		}
+		// The icon and the number of games above, the name below
+		printTileIcon(tile.x + 7, tile.y + 5, 'a' + group, ink);
+		char size[32];
+		snprintf(size, sizeof(size), (group == EGroupTools ? (tileSizes[i] == 1 ? STR_TILE_APPS_ONE : STR_TILE_APPS)
+			: (tileSizes[i] == 1 ? STR_TILE_SIZE_ONE : STR_TILE_SIZE)).c_str(), tileSizes[i]);
+		std::string count = tileSizes[i] == 0 ? STR_TILE_EMPTY : size;
+		if (calcSmallFontWidth(count) > tile.w - 35)
+			count = std::to_string(tileSizes[i]);
+		printSmall(false, tile.x + tile.w - 7, tile.y + 7, count, Alignment::right, ink);
+
+		const std::string &name = group == EGroupDS ? STR_TILE_NAME_DS : group == EGroupGBA ? STR_TILE_NAME_GBA
+			: group == EGroupOther ? STR_TILE_NAME_OTHER : groupName(group);
+		if (calcLargeFontWidth(name) <= tile.w - 10)
+			printLarge(false, tile.x + 7, tile.y + 26, name, Alignment::left, ink);
+		else
+			printSmall(false, tile.x + 7, tile.y + 27, name, Alignment::left, ink);
+	}
+	const GameGroup group = tileGroups[groupTileSelected];
+	const std::string help = groupTileSelected == fileTransferTile ? STR_TILE_OPEN_FILE_TRANSFER
+		: tileSizes[groupTileSelected] == 0 ? emptyTileText(group)
+		: (group == EGroupContinue ? STR_TILE_OPEN_CONTINUE : STR_TILE_OPEN) + "    " + STR_TILE_THEMES;
+	printSmall(false, 0, 174, help, Alignment::center, FontPalette::overlay);
+	updateText(false);
+}
+
+// ---- The theme picker, which borrows the tiles ----
+
+struct ThemeChoice {
+	std::string name;
+	u16 top, bottom;
+	bool ours; // Made for SaigeCFW
+};
+
+static std::vector<ThemeChoice> findThemes() {
+	const std::string folder = std::string(sys().isRunFromSD() ? "sd:" : "fat:") + "/_nds/TWiLightMenu/dsimenu/themes/";
+	std::vector<ThemeChoice> themes;
+	DIR *dir = opendir(folder.c_str());
+	if (!dir) return themes;
+	while (const dirent *entry = readdir(dir)) {
+		if (entry->d_type != DT_DIR || entry->d_name[0] == '.') continue;
+		CIniFile ini(folder + entry->d_name + "/theme.ini");
+		ThemeChoice choice;
+		choice.name = entry->d_name;
+		const bool first = choice.name == "SaigeCFW";
+		choice.top = ini.GetInt("THEME", "PickerTop", first ? RGB15(5, 10, 28) : RGB15(13, 14, 17));
+		choice.bottom = ini.GetInt("THEME", "PickerBottom", first ? RGB15(2, 4, 15) : RGB15(9, 10, 12));
+		choice.ours = first || ini.GetInt("THEME", "TileStyle", 0) == 1;
+		themes.push_back(choice);
+	}
+	closedir(dir);
+	std::sort(themes.begin(), themes.end(), [](const ThemeChoice &a, const ThemeChoice &b) {
+		if (a.ours != b.ours) return a.ours;
+		if ((a.name == "SaigeCFW") != (b.name == "SaigeCFW")) return a.name == "SaigeCFW";
+		return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
+	});
+	return themes;
+}
+
+// Starts the menu again with the chosen theme, or returns once B is pressed
+static void chooseTheme() {
+	const std::vector<ThemeChoice> themes = findThemes();
+	if (themes.empty()) {
+		snd().playWrong();
+		return;
+	}
+	const int perPage = MAX_GROUP_TILES;
+	int selected = 0;
+	for (int i = 0; i < (int)themes.size(); i++) {
+		if (themes[i].name == ms().dsi_theme) selected = i;
+	}
+
+	snd().playSelect();
+	groupTilesModern = true;
+	bool redraw = true;
+	while (1) {
+		if (redraw) {
+			redraw = false;
+			const int first = selected / perPage * perPage;
+			const int count = std::min((int)themes.size() - first, perPage);
+			clearText(false);
+			std::string title = STR_CHOOSE_THEME;
+			if ((int)themes.size() > perPage)
+				title += " (" + std::to_string(first / perPage + 1) + "/" + std::to_string((themes.size() - 1) / perPage + 1) + ")";
+			printLarge(false, 0, 2, title, Alignment::center, FontPalette::overlay);
+			groupTileCount = 0; // The vblank handler reads these
+			for (int i = 0; i < count; i++) {
+				const ThemeChoice &choice = themes[first + i];
+				GroupTile &tile = groupTiles[i];
+				tile.x = i % 2 == 0 ? 6 : 131;
+				tile.y = 23 + i / 2 * 37;
+				tile.w = 119;
+				tile.h = 32;
+				tile.top = choice.top;
+				tile.bottom = choice.bottom;
+				const bool current = choice.name == ms().dsi_theme;
+				const std::string &name = choice.name == "Default" ? STR_THEME_DEFAULT : choice.name;
+				if (calcLargeFontWidth(name) <= tile.w - (current ? 38 : 16))
+					printLarge(false, tile.x + 9, tile.y + 7, name, Alignment::left, FontPalette::tile);
+				else
+					printSmall(false, tile.x + 9, tile.y + 8, name, Alignment::left, FontPalette::tile);
+				if (current)
+					printTileIcon(tile.x + tile.w - 26, tile.y + 6, 'i', FontPalette::tile);
+			}
+			printSmall(false, 0, 174, STR_THEME_HELP, Alignment::center, FontPalette::overlay);
+			groupTileSelected = selected - first;
+			groupTileCount = count;
+			groupTilesRedraw = true;
+			updateText(false);
+		}
+
+		scanKeys();
+		const int pressed = keysDown();
+		const int held = keysDownRepeat();
+		bgOperations(true);
+
+		int next = selected;
+		bool use = pressed & (KEY_A | KEY_START);
+		if (held & KEY_LEFT) next = selected - (selected % 2);
+		else if (held & KEY_RIGHT) next = selected | 1;
+		else if (held & KEY_UP) next = selected - 2;
+		else if (held & KEY_DOWN) next = selected + 2 >= (int)themes.size() && selected / 2 < ((int)themes.size() - 1) / 2 ? (int)themes.size() - 1 : selected + 2;
+		else if (held & KEY_L) next = selected - perPage;
+		else if (held & KEY_R) next = selected + perPage;
+		else if (pressed & KEY_TOUCH) {
+			touchPosition touch;
+			touchRead(&touch);
+			for (int i = 0; i < groupTileCount; i++) {
+				const GroupTile &tile = groupTiles[i];
+				if (touch.px >= tile.x && touch.px < tile.x + tile.w && touch.py >= tile.y && touch.py < tile.y + tile.h) {
+					next = selected / perPage * perPage + i;
+					use = true;
+				}
+			}
+		}
+		if (next != selected && next >= 0 && next < (int)themes.size()) {
+			selected = next;
+			if (!use) snd().playSelect();
+			redraw = true;
+		}
+
+		if ((pressed & (KEY_B | KEY_Y)) || (use && themes[selected].name == ms().dsi_theme)) {
+			snd().playBack();
+			setUpTiles();
+			groupTilesRedraw = true;
+			return;
+		}
+		if (use) {
+			snd().playLaunch();
+			controlTopBright = true;
+			fadeType = false; // Fade out
+			snd().fadeOutStream();
+			for (int i = 0; i < 40; i++) {
+				bgOperations(true);
+			}
+			snd().stopStream();
+			ms().dsi_theme = themes[selected].name;
+			ms().saveSettings();
+			const char *args[] = {sys().isRunFromSD() ? "sd:/_nds/TWiLightMenu/dsimenu.srldr" : "fat:/_nds/TWiLightMenu/dsimenu.srldr"};
+			const int err = runNdsFile(args[0], 1, args, sys().isRunFromSD(), true, false, false, true, true, false, -1, sys().commonCache());
+			char text[32];
+			snprintf(text, sizeof(text), STR_START_FAILED_ERROR.c_str(), err);
+			groupTilesShown = false;
+			clearText();
+			fadeType = true;
+			printLarge(false, 4, 4, text);
+			updateText(false);
+			stop();
+		}
+	}
+}
+
+// Waits for a tile to be opened, and returns true once it is. Returns false if the list has to be
+// read again first.
+static bool chooseTile(SwitchState scrn, std::vector<std::vector<DirEntry>> &dirContents) {
+	showLshoulder = showRshoulder = false;
+	tex().drawShoulders(false, false);
+	shouldersRendered = true;
+	bool redraw = true;
+
+	while (1) {
+		if (redraw)
+			printTiles();
+		redraw = false;
+
+		scanKeys();
+		int pressed = keysDown();
+		const int held = keysDownRepeat();
+		bgOperations(true);
+
+		if (pressed & KEY_Y) {
+			chooseTheme();
+			redraw = true;
+			continue;
+		}
+
+		int selected = groupTileSelected;
+		bool open = pressed & (KEY_A | KEY_START);
+		if (held & KEY_LEFT) {
+			if (selected > 0 && groupTiles[selected - 1].y == groupTiles[selected].y) selected--;
+		} else if (held & KEY_RIGHT) {
+			if (selected + 1 < groupTileCount && groupTiles[selected + 1].y == groupTiles[selected].y) selected++;
+		} else if (held & (KEY_UP | KEY_DOWN)) {
+			// The tile of the next row that is below or above the middle of this one
+			const int step = (held & KEY_DOWN) ? 1 : -1;
+			const int middle = groupTiles[selected].x + groupTiles[selected].w / 2;
+			int next = selected;
+			while (next >= 0 && next < groupTileCount && groupTiles[next].y == groupTiles[selected].y)
+				next += step;
+			if (next >= 0 && next < groupTileCount) {
+				const int row = groupTiles[next].y;
+				for (int i = 0; i < groupTileCount; i++) {
+					if (groupTiles[i].y == row && groupTiles[i].x <= middle)
+						next = i;
+				}
+				selected = next;
+			}
+		} else if (pressed & KEY_TOUCH) {
+			touchPosition touch;
+			touchRead(&touch);
+			for (int i = 0; i < groupTileCount; i++) {
+				const GroupTile &tile = groupTiles[i];
+				if (touch.px >= tile.x && touch.px < tile.x + tile.w && touch.py >= tile.y && touch.py < tile.y + tile.h) {
+					selected = i;
+					open = true;
+				}
+			}
+		}
+
+		if (selected != groupTileSelected) {
+			groupTileSelected = selected;
+			if (!open) snd().playSelect();
+			redraw = true;
+		}
+
+		if (open) {
+			if (selected == fileTransferTile)
+				launchFileTransfer();
+			if (tileSizes[selected] == 0) {
+				snd().playWrong();
+				printTiles();
+				continue;
+			}
+			snd().playLaunch();
+			openGroup = tileGroups[selected];
+			ms().lastGameGroup = openGroup;
+			startOnContinue = false;
+			if (openGroup == EGroupContinue) {
+				groupPosition[openGroup] = 0; // Always at the newest
+				quickStart = pressed & KEY_START;
+			}
+			showOpenGroup(dirContents[scrn]);
+			goToEntry(scrn, dirContents, std::min(groupPosition[openGroup], file_count - 1), true);
+			return true;
+		}
+
+		if (pressed & KEY_SELECT) {
+			bool openMenu = true;
+			const bool backlight = dsiFeatures() && ms().consoleModel < 2;
+			if (backlight) fifoSendValue32(FIFO_USER_04, 1); // enable backlight level change reports
+			while (keysHeld() & KEY_SELECT) {
+				scanKeys();
+				bgOperations(true);
+				if (bothSDandFlashcard() && (keysDown() & (KEY_UP | KEY_DOWN))) {
+					if (backlight) fifoSendValue32(FIFO_USER_04, 2);
+					switchDevice();
+					return false;
+				}
+				// Select with a volume button changes the backlight level instead
+				if (openMenu && backlight && fifoGetValue32(FIFO_USER_04))
+					openMenu = false;
+			}
+			if (backlight) fifoSendValue32(FIFO_USER_04, 2); // disable backlight level change reports
+			if (openMenu) {
+				if (ms().showSelectMenu) {
+					// The tiles stay behind the menu. Saturn draws it on a screen of its own.
+					if (ms().theme == TWLSettings::EThemeSaturn)
+						groupTilesShown = false;
+					const bool reload = selectMenu();
+					displayGameIcons = false;
+					if (reload) {
+						clearText();
+						updateText(false);
+						showdialogbox = false;
+						dbox_selectMenu = false;
+						return false;
+					}
+					// Bring the labels back once the menu has slid off them
+					if (ms().theme < 4) {
+						while (dboxInFrame) {
+							bgOperations(true);
+						}
+					}
+					dbox_selectMenu = false;
+					groupTilesShown = true;
+				} else {
+					launchDsClassicMenu();
+				}
+			}
+			redraw = true;
+		}
+	}
+}
+
+// Leaves the open group for the tiles
+static void backToTiles(SwitchState scrn, std::vector<std::vector<DirEntry>> &dirContents) {
+	if (openGroup >= 0)
+		groupPosition[openGroup] = CURPOS + PAGENUM * 40;
+	openGroup = -1;
+	showOpenGroup(dirContents[scrn]);
+	goToEntry(scrn, dirContents, 0, true);
+}
+
 // Opens a message box prompt to set/clear the default directory.
 bool setDefaultDirectory(std::string_view directory_path)
 {
-	if (ms().kioskMode || !ms().showDirectories)
+	if (ms().kioskMode || !ms().showDirectories || ms().allGamesList)
 		return false;
 
 	if (ms().theme == TWLSettings::EThemeSaturn) {
@@ -3345,6 +4299,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 	gameOrderIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/gameorder.ini";
 	recentlyPlayedIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/recentlyplayed.ini";
 	timesPlayedIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/timesplayed.ini";
+	favouritesIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/favourites.ini";
 
 	bool displayBoxArt = ms().showBoxArt;
 
@@ -3353,8 +4308,28 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 	SwitchState scrn(3);
 	vector<vector<DirEntry>> dirContents(scrn.SIZE);
 
+	if (openGroupDevice != ms().secondaryDevice) {
+		// Just started or changed to the other card: start at the tiles, with the last game's place
+		// remembered for when its group is opened
+		openGroupDevice = ms().secondaryDevice;
+		openGroup = -1;
+		startOnContinue = true;
+		std::fill(std::begin(groupPosition), std::end(groupPosition), 0);
+		if (ms().lastGameGroup >= 0 && ms().lastGameGroup < MAX_GROUP_TILES)
+			groupPosition[ms().lastGameGroup] = CURPOS + PAGENUM * 40;
+	}
+
 	getDirectoryContents(dirContents[scrn], extensionList);
-	
+
+	if (tilesEnabled() && dirContents[scrn].empty())
+		openGroup = -1; // The last game of the group was deleted
+
+	if (ms().allGamesList && PAGENUM > 0 && file_count <= PAGENUM * 40) {
+		// The saved page is from a longer list
+		PAGENUM = std::max(file_count - 1, 0) / 40;
+		recalculateBoxesCount();
+	}
+
 	if (CURPOS > last_used_box)
 	{
 		CURPOS = last_used_box;
@@ -3373,6 +4348,14 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 			while (!screenFadedOut()) { swiWaitForVBlank(); }
 		}
 		nowLoadingDisplaying = false;
+		const bool tiles = tilesEnabled() && openGroup < 0;
+		if (tiles) {
+			showSTARTborder = false;
+			currentBg = 0;
+			setUpTiles();
+			printTiles();
+		}
+		groupTilesShown = tiles;
 		whiteScreen = false;
 		if (!musicplaying && ms().theme == TWLSettings::EThemeDSi) {
 			fadeSpeed = false; // Slow fade speed
@@ -3389,9 +4372,11 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				bgOperations(true);
 			}
 		}
-		displayGameIcons = true;
-		clearText(false);
-		updateText(false);
+		displayGameIcons = !tiles;
+		if (!tiles) {
+			clearText(false);
+			updateText(false);
+		}
 
 		if (!musicplaying && ms().theme != TWLSettings::EThemeSaturn) {
 			if (ms().dsiMusic != 0) {
@@ -3414,6 +4399,13 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 
 		controlTopBright = false;
 		fadeSpeed = true; // Fast fade speed
+
+		if (tiles) {
+			if (!chooseTile(scrn, dirContents))
+				return "null";
+			continue;
+		}
+
 		bool gameTapped = false;
 		bool dsiBinariesChecked = false;
 		bool hasDsiBinaries = true;
@@ -3451,6 +4443,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				held = keysDownRepeat();
 				touchRead(&touch);
 
+				enterCursorFolder(dirContents[scrn]);
 				boxArtFound = ((CURPOS + PAGENUM * 40) < ((int)dirContents[scrn].size()));
 				if (boxArtFound) {
 					boxArtFilename = dirContents[scrn].at(CURPOS + PAGENUM * 40).name.c_str();
@@ -3470,10 +4463,11 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				}
 				if (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size())) {
 					currentBg = (ms().theme == TWLSettings::EThemeSaturn ? 0 : 1), displayBoxArt = ms().showBoxArt;
+					if (groupMessageFrames > 0 && --groupMessageFrames == 0)
+						bannerTextShown = false; // Back to the group's name
 					if (!bannerTextShown) {
 						clearText();
-						titleUpdate(dirContents[scrn].at(CURPOS + PAGENUM * 40).isDirectory,
-								dirContents[scrn].at(CURPOS + PAGENUM * 40).name, CURPOS);
+						gridTitleUpdate(dirContents[scrn]);
 						bannerTextShown = true;
 					}
 					if ((infoCheckTimer < 30) && !isNdz[CURPOS] && (bnrRomType[CURPOS] == 0) && (isHomebrew[CURPOS] == 0)) {
@@ -3536,7 +4530,12 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				/*if (REG_SCFG_MC != current_SCFG_MC) {
 					break;
 				}*/
-			} while (!held);
+			} while (!held && !(quickStart && bannerTextShown && showSTARTborder));
+
+			if (quickStart) {
+				gameTapped = !held; // Any button stops it
+				quickStart = false;
+			}
 
 			buttonArrowTouched[0] = ((keysHeld() & KEY_TOUCH) && touch.py > 171 && touch.px < 19);
 			buttonArrowTouched[1] = ((keysHeld() & KEY_TOUCH) && touch.py > 171 && touch.px > 236);
@@ -3555,7 +4554,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				checkedDSiWareCompatibleB4DS = false;
 				dsiWareRAMLimitMsgPrepped = false;
 				infoCheckTimer = 0;
-			} else if ((pressed & KEY_UP) && (PAGENUM > 0 || CURPOS > 0 || !backFound) && (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) && !dirInfoIniFound && (ms().sortMethod == 4) && (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size()))) { // Move apps (DSi & 3DS themes)
+			} else if ((pressed & KEY_UP) && (PAGENUM > 0 || CURPOS > 0 || !backFound) && (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) && !dirInfoIniFound && (ms().sortMethod == 4) && !(tilesEnabled() && openGroup == EGroupContinue) && (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size()))) { // Move apps (DSi & 3DS themes)
 				MoveModeState mv = beginMoveMode(scrn, dirContents, /* followStylus = */ false, 0);
 
 				while (1) {
@@ -3596,6 +4595,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				}
 
 				endMoveMode(scrn, dirContents, mv);
+				pressed = 0; // The down that dropped it isn't also a jump to the next group
 			} else if ((pressed & KEY_TOUCH) && touch.py > 171 && touch.px >= 19 && touch.px <= 236 && ms().theme == TWLSettings::EThemeDSi) { // Scroll bar (DSi theme)
 				touchPosition startTouch = touch;
 				showSTARTborder = false;
@@ -3637,9 +4637,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 					if (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size())) {
 						currentBg = 1;
 						clearText();
-						titleUpdate(dirContents[scrn][CURPOS + PAGENUM * 40].isDirectory,
-									dirContents[scrn][CURPOS + PAGENUM * 40].name,
-									CURPOS);
+						gridTitleUpdate(dirContents[scrn]);
 						bannerTextShown = true;
 						updateText(false);
 					} else {
@@ -3678,6 +4676,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				// cursor can be picked up, and it has to be a real entry.
 				const bool canLift = !dirInfoIniFound
 						&& ms().sortMethod == TWLSettings::ESortCustom
+						&& !(tilesEnabled() && openGroup == EGroupContinue)
 						&& ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL
 						&& (PAGENUM > 0 || CURPOS > 0 || !backFound)
 						&& startTouch.px >= 96 && startTouch.px < 160 // the moveBy == 0 band below
@@ -3886,9 +4885,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 									clearText();
 									if (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size()) && boxDest > -28 && boxDest < titleboxXspacing * 39 + 28) {
 										currentBg = 1;
-										titleUpdate(dirContents[scrn][CURPOS + PAGENUM * 40].isDirectory,
-													dirContents[scrn][CURPOS + PAGENUM * 40].name,
-													CURPOS);
+										gridTitleUpdate(dirContents[scrn]);
 									} else {
 										currentBg = 0;
 									}
@@ -3931,9 +4928,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 						clearText();
 						if (CURPOS + PAGENUM * 40 < ((int)dirContents[scrn].size()) && titleboxXdest[ms().secondaryDevice] > -28 && titleboxXdest[ms().secondaryDevice] < titleboxXspacing * 39 + 28) {
 							currentBg = 1;
-							titleUpdate(dirContents[scrn][CURPOS + PAGENUM * 40].isDirectory,
-										dirContents[scrn][CURPOS + PAGENUM * 40].name,
-										CURPOS);
+							gridTitleUpdate(dirContents[scrn]);
 						} else {
 							currentBg = 0;
 						}
@@ -3973,6 +4968,8 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				ms().cursorPosition[ms().secondaryDevice] = 0;
 			else if (CURPOS > 39)
 				ms().cursorPosition[ms().secondaryDevice] = last_used_box;
+
+			enterCursorFolder(dirContents[scrn]); // The cursor may have moved since the keys were read
 
 			// Startup...
 			if ((((pressed & KEY_A) || (pressed & KEY_START) || (ms().theme == TWLSettings::ETheme3DS && (pressed & KEY_TOUCH) && touch.py > 171)) && bannerTextShown && showSTARTborder) || gameTapped) {
@@ -4325,16 +5322,17 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 							std::vector<std::string> recentlyPlayed;
 
 							getcwd(path, PATH_MAX);
-							recentlyPlayedIni.GetStringVector("RECENT", path, recentlyPlayed, ':'); // : isn't allowed in FAT-32 names, so its a good deliminator
+							const std::string recentKey = entryKey(*entry);
+							recentlyPlayedIni.GetStringVector("RECENT", orderListKey(), recentlyPlayed, ':'); // : isn't allowed in FAT-32 names, so its a good deliminator
 
-							std::vector<std::string>::iterator it = std::find(recentlyPlayed.begin(), recentlyPlayed.end(), entry->name);
+							std::vector<std::string>::iterator it = std::find(recentlyPlayed.begin(), recentlyPlayed.end(), recentKey);
 							if (it != recentlyPlayed.end()) {
 								recentlyPlayed.erase(it);
 							}
 
-							recentlyPlayed.insert(recentlyPlayed.begin(), entry->name);
+							recentlyPlayed.insert(recentlyPlayed.begin(), recentKey);
 
-							recentlyPlayedIni.SetStringVector("RECENT", path, recentlyPlayed, ':');
+							recentlyPlayedIni.SetStringVector("RECENT", orderListKey(), recentlyPlayed, ':');
 							recentlyPlayedIni.SaveIniFile(recentlyPlayedIniPath);
 							recentlyPlayed.clear();
 
@@ -4344,7 +5342,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 
 							if (ms().sortMethod == TWLSettings::ESortRecent) {
 								// Set cursor pos to the first slot that isn't a directory so it won't be misplaced with recent sort
-								ms().saveCursorPosition[ms().secondaryDevice] = fileStartPos;
+								ms().saveCursorPosition[ms().secondaryDevice] = groupsEnabled() ? firstOfGroup(dirContents[scrn], groupOf(*entry)) : fileStartPos;
 							}
 
 							if (ms().theme == TWLSettings::EThemeHBL) {
@@ -4471,7 +5469,47 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				}
 			}
 
-			if ((pressed & KEY_B) && ms().showDirectories) {
+			// Jump to the next or previous group. With custom sorting, up picks up the game instead.
+			if (groupsEnabled() && !tilesEnabled() && !dirContents[scrn].empty() && !(held & KEY_SELECT)
+					&& ((pressed & KEY_DOWN) || ((pressed & KEY_UP) && ms().sortMethod != TWLSettings::ESortCustom))) {
+				const int idx = CURPOS + PAGENUM * 40;
+				const int dest = neighbourGroup(dirContents[scrn], idx, pressed & KEY_DOWN);
+				if (dest == idx) {
+					snd().playWrong();
+				} else {
+					snd().playSwitch((pressed & KEY_DOWN) ? 200 : 55);
+					if (goToEntry(scrn, dirContents, dest, false))
+						break;
+				}
+			}
+
+			// Hold B to make the game a favourite, or to undo that. A short press goes back to the tiles.
+			if ((pressed & KEY_B) && groupsEnabled()) {
+				const bool canToggle = !ms().kioskMode && CURPOS + PAGENUM * 40 < (int)dirContents[scrn].size();
+				int holdFrames = 0;
+				while (canToggle && (keysHeld() & KEY_B) && holdFrames < 30) {
+					bgOperations(true);
+					scanKeys();
+					holdFrames++;
+				}
+				if (holdFrames == 30) {
+					snd().playLaunch();
+					const int dest = toggleFavourite(dirContents[scrn], CURPOS + PAGENUM * 40);
+					if (tilesEnabled() && dirContents[scrn].empty()) {
+						CURPOS = PAGENUM = 0;
+						backToTiles(scrn, dirContents);
+					} else {
+						goToEntry(scrn, dirContents, dest, true);
+					}
+					break;
+				} else if (tilesEnabled()) {
+					snd().playBack();
+					backToTiles(scrn, dirContents);
+					break;
+				}
+			}
+
+			if ((pressed & KEY_B) && ms().showDirectories && !ms().allGamesList) {
 				// Go up a directory
 				snd().playBack();
 				if (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) {

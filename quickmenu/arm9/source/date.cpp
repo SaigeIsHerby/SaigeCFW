@@ -77,7 +77,7 @@ std::string getDate(void)
 	const struct tm *time = localtime(&raw);
 
 	char buf[24];
-	strftime(buf, sizeof(buf), STR_DATE_FORMAT.c_str(), time);
+	strftime(buf, sizeof(buf), ms().dayBeforeMonth() ? "%d/%m" : STR_DATE_FORMAT.c_str(), time);
 	return std::string(buf);
 }
 

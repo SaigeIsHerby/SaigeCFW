@@ -59,7 +59,7 @@ bool screenFadedIn(void) { return (screenBrightness == 0); }
 bool screenFadedOut(void) { return (screenBrightness > 24); }
 
 bool invertedColors = false;
-bool noWhiteFade = false;
+bool noWhiteFade = true; // SaigeCFW: every screen fades through black
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {
@@ -177,8 +177,8 @@ void topBarLoad(void) {
 		}
 	} */
 	tonccpy(topBarPal+4, gif.gct().data(), gif.gct().size() * 2);
-	topBarPal[4+4] = palUserFont[favoriteColor][1];
-	topBarPal[4+5] = palUserFont[favoriteColor][0];
+	topBarPal[4+4] = 0xA508;
+	topBarPal[4+5] = 0xFDA8;
 	if (colorTable) {
 		for (int i = 0; i < 6; i++) {
 			topBarPal[4+i] = colorTable[topBarPal[i+4] % 0x8000];

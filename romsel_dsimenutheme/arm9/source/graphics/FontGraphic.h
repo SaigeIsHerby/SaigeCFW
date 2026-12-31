@@ -22,6 +22,7 @@ enum class FontPalette {
 	overlay = 4,
 	name = 5,
 	dateTime = 6,
+	tile = 7, // On the coloured tiles of the home menu
 };
 
 class FontGraphic {

@@ -63,7 +63,7 @@ void ClearBrightness(void) {
 }
 
 bool invertedColors = false;
-bool noWhiteFade = false;
+bool noWhiteFade = true; // SaigeCFW: every screen fades through black
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {

@@ -33,26 +33,26 @@ void fontInit() {
 		delete tinyFont;
 
 	u16 palette[] = {
-		0x0000, // Regular (dark gray)
-		0xDEF7,
-		0xC631,
-		0xA108,
-		0x0000, // Disabled (light gray)
-		0xEB5A,
-		0xDEF7,
-		0xD294,
+		0x0000, // Regular (white)
+		0xBD6B,
+		0xDEB5,
+		0xFFFF,
+		0x0000, // Disabled (dim blue)
+		0xB0E6,
+		0xC98B,
+		0xE230,
 		0x0000, // Top Bar (lightened user color)
 		0x0000,
 		0x0000,
-		userColorsTopBar[getFavoriteColor()],
+		0xFFFF,
 		0x0000, // Sunday (red)
 		0x0000,
 		0x0000,
-		0x800F,
+		0xD2DF,
 		0x0000, // Saturday (blue)
 		0x0000,
 		0x0000,
-		0xC000,
+		0xFEF4,
 	};
 
 	// const bool useExpansionPak = (sys().isRegularDS() && ((*(u16*)(0x020000C0) != 0 && *(u16*)(0x020000C0) != 0x5A45) || *(vu16*)(0x08240000) == 1) && (io_dldi_data->ioInterface.features & FEATURE_SLOT_NDS));
@@ -65,7 +65,6 @@ void fontInit() {
 		smallFont = new FontGraphic({fontPath + "/small-dsi.nftr", fontPath + "/small.nftr", defaultPath + "/small-dsi.nftr", "nitro:/graphics/font/ds.nftr"}, false, true, useTileCache);
 	} else {
 		smallFont = new FontGraphic({"nitro:/graphics/font/ds.nftr"}, false, false, false);
-		palette[3] = 0x94A5;
 	}
 	tinyFont = new FontGraphic({"nitro:/graphics/font/tiny.nftr"}, false, false, false);
 	tinyFont->setFixedWidthChar('A'); // tiny font has tiny fixed-width

@@ -150,7 +150,7 @@ dist:	all
 
 $(TARGET).nds:	$(TARGET).arm7 $(TARGET).arm9
 	ndstool	-c $@ -7 $(TARGET).arm7.elf -9 $(TARGET).arm9.elf \
-			-g SRLA 01 "TWLMENUPP" -z 80040000 -u 00030004 -a 00000138 -b icon.bmp "TWiLight Menu++;Rocket Robz"
+			-g SRLA 01 "TWLMENUPP" -z 80040000 -u 00030004 -a 00000138 -b icon.bmp "SaigeCFW;SaigeIsHerby"
 	$(PYTHON) animatedbannerpatch.py $@ twl_banner.bin
 
 #$(TARGET)_rungame.nds:	$(TARGET).arm7 $(TARGET).arm9

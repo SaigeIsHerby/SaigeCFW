@@ -222,7 +222,7 @@ void updateCursorTargetPos(void) {
 }
 
 bool invertedColors = false;
-bool noWhiteFade = false;
+bool noWhiteFade = true; // SaigeCFW: every screen fades through black
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {
@@ -745,14 +745,14 @@ void vBlankHandler()
 		// glColor(RGB15(31, 31-(3*ms().blfLevel), 31-(6*ms().blfLevel)));
 		glColor(RGB15(31, 31, 31));
 		if (whiteScreen) {
-			glBoxFilled(0, 0, 256, 192, RGB15(31, 31, 31));
+			glBoxFilled(0, 0, 256, 192, RGB15(0, 0, 0));
 			if (showProgressBar) {
 				if (progressBarLength > 192) progressBarLength = 192;
 				int barXpos = 31;
 				int barYpos = 169;
-				glBoxFilled(barXpos, barYpos, barXpos+192, barYpos+5, RGB15(23, 23, 23));
+				glBoxFilled(barXpos, barYpos, barXpos+192, barYpos+5, RGB15(6, 6, 6));
 				if (progressBarLength > 0) {
-					glBoxFilled(barXpos, barYpos, barXpos+progressBarLength, barYpos+5, RGB15(0, 0, 31));
+					glBoxFilled(barXpos, barYpos, barXpos+progressBarLength, barYpos+5, RGB15(8, 13, 31));
 				}
 			}
 		} else if (startMenu) {
@@ -871,16 +871,12 @@ static void markerLoad(void) {
 	FILE* file = fopen(filePath, "rb");
 
 	if (file) {
-		u8 pngImage[0x9C];
-		fread(pngImage, 1, 0x9C, file);
-		fseek(file, getFavoriteColor()*0xE, SEEK_CUR);
-		fread(pngImage+0x46, 1, 0xE, file);
 		fclose(file);
 
 		// Start loading
 		std::vector<unsigned char> image;
 		unsigned width, height;
-		lodepng::decode(image, width, height, pngImage, 0x9C);
+		lodepng::decode(image, width, height, filePath);
 		for (unsigned i=0;i<image.size()/4;i++) {
 			markerImageBuffer[i] = image[i*4]>>3 | (image[(i*4)+1]>>3)<<5 | (image[(i*4)+2]>>3)<<10 | BIT(15);
 			if (colorTable) {
@@ -1264,16 +1260,12 @@ void topBarLoad(void) {
 	FILE* file = fopen(filePath, "rb");
 
 	if (file) {
-		u8 pngImage[0x100];
-		fread(pngImage, 1, 0x100, file);
-		fseek(file, getFavoriteColor()*0x10, SEEK_CUR);
-		fread(pngImage+0x78, 1, 0x10, file);
 		fclose(file);
 
 		// Start loading
 		std::vector<unsigned char> image;
 		unsigned width, height;
-		lodepng::decode(image, width, height, pngImage, 0x100);
+		lodepng::decode(image, width, height, filePath);
 		for (unsigned i=0;i<image.size()/4;i++) {
 			bmpImageBuffer[i] = image[i*4]>>3 | (image[(i*4)+1]>>3)<<5 | (image[(i*4)+2]>>3)<<10 | BIT(15);
 			if (colorTable) {
@@ -1433,7 +1425,7 @@ void graphicsInit()
 	
 	dlp_icons.bitmap = dlp_iconsBitmap + 0x1000 * getDlpBitmapOffset();
 
-	cursor.palette = (u16*)cursorPals+(getFavoriteColor()*16);
+	cursor.palette = (u16*)cursorPals+(11*16) /* blue */;
 
 	if (colorTable) {
 		RemapPalette(cornericons, colorTable);
@@ -1476,9 +1468,9 @@ void graphicsInit()
 	cursorTR = cursorTargetTR;
 	cursorBR = cursorTargetBR;
 
-	clockNeedleColor = CONVERT_COLOR(121,121,121);
-	clockPinColor = CONVERT_COLOR(73, 73, 73);
-	clockUserColor = userColors[getFavoriteColor()];
+	clockNeedleColor = CONVERT_COLOR(255,255,255);
+	clockPinColor = CONVERT_COLOR(170,190,255);
+	clockUserColor = CONVERT_COLOR(80,150,255);
 	if (colorTable) {
 		clockNeedleColor = colorTable[clockNeedleColor % 0x8000] | BIT(15);
 		clockPinColor = colorTable[clockPinColor % 0x8000] | BIT(15);

@@ -5,9 +5,10 @@
 #include <algorithm>
 #include "settingspage.h"
 #include "graphics/fontHandler.h"
+#include "graphics/tileLook.h"
 #include "common/singleton.h"
 
-#define MAX_ELEMENTS 9
+#define MAX_ELEMENTS (tileLook ? 6 : 10) // Rows on the screen
 
 class SettingsGUI
 {
@@ -79,6 +80,19 @@ private:
   void setTopText(const std::string &text);
 
   void drawSub();
+
+  // The home menu's look, see graphics/tileLook.h
+  void drawTiles();
+  void drawGrid();
+  void drawRows(Option *sub);
+  void drawTilesTopText();
+  bool isGrid(int page);   // Two columns of big tiles, instead of a row for each setting
+  int rowsOn(int page) { return isGrid(page) ? _pages[page].options().size() : MAX_ELEMENTS; }
+  int tileColor(int page, int option);
+  int pageColor(int page); // The colour of the tile that opens this page
+  void tileRect(int count, int i, int &x, int &y, int &w, int &h);
+  int gridInputs(int pressed);              // Moves between the tiles, and returns the other buttons
+  int touchInputs(int pressed, touchPosition &touch); // A tap chooses, a second one is the A button
 
   void drawTopText();
 
@@ -211,6 +225,16 @@ private:
   * refresh the current state, usually once on boot.
   */
   void rotatePage(int rotateAmount);
+
+  /*
+  * Opens a page with the given option selected.
+  */
+  void openPage(int page, int option = 0);
+
+  /*
+  * Goes back to the page that links to this one.
+  */
+  void backToParent();
 
   int _selectedPage;
   int _selectedOption;

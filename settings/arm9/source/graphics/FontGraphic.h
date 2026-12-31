@@ -16,7 +16,9 @@ enum class Alignment {
 };
 enum class FontPalette {
 	regular = 0,
-	user = 1
+	user = 1,
+	tile = 2,   // On a tile
+	tileDim = 3
 };
 
 class FontGraphic {

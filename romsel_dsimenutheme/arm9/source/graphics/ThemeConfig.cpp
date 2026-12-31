@@ -209,4 +209,18 @@ void ThemeConfig::loadConfig() {
 	_fontPaletteDateTime2 = getInt(themeConfig, "FontPaletteDateTime2", _fontPalette2);
 	_fontPaletteDateTime3 = getInt(themeConfig, "FontPaletteDateTime3", _fontPalette3);
 	_fontPaletteDateTime4 = getInt(themeConfig, "FontPaletteDateTime4", _fontPalette4);
+
+	static const char *tileNames[8] = {"Favourites", "DS", "GBA", "RomHacks", "Other", "Tools", "Continue", "FileTransfer"};
+	_tiles.modern = getInt(themeConfig, "TileStyle", 0) == 1;
+	_tiles.backdrop[0] = getInt(themeConfig, "TileBackdropTop", 0x8000);
+	_tiles.backdrop[1] = getInt(themeConfig, "TileBackdropBottom", _tiles.backdrop[0]);
+	_tiles.ring = getInt(themeConfig, "TileRing", 0xFFFF);
+	for (int i = 0; i < 8; i++) {
+		_tiles.fill[i][0] = getInt(themeConfig, std::string("Tile") + tileNames[i] + "Top", 0xA94A);
+		_tiles.fill[i][1] = getInt(themeConfig, std::string("Tile") + tileNames[i] + "Bottom", _tiles.fill[i][0]);
+	}
+	_tiles.text[0] = 0;
+	_tiles.text[1] = getInt(themeConfig, "FontPaletteTile2", _fontPaletteOverlay2);
+	_tiles.text[2] = getInt(themeConfig, "FontPaletteTile3", _fontPaletteOverlay3);
+	_tiles.text[3] = getInt(themeConfig, "FontPaletteTile4", _fontPaletteOverlay4);
 }

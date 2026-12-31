@@ -6,10 +6,8 @@
 #include "common/systemdetails.h"
 #include "common/tonccpy.h"
 #include "fontHandler.h"
+#include "tileLook.h"
 
-#include "top_bg.h"
-//#include "top_bg_wide.h"
-#include "sub_bg.h"
 #include "saturn_bg.h"
 
 extern std::string colorLutName;
@@ -29,7 +27,7 @@ bool screenFadedIn(void) { return (screenBrightness == 0); }
 bool screenFadedOut(void) { return (screenBrightness > 24); }
 
 bool invertedColors = false;
-bool noWhiteFade = false;
+bool noWhiteFade = true; // SaigeCFW: every screen fades through black
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {
@@ -76,8 +74,12 @@ void copyPalette(u16 *dst, const u16 *src, int size) {
 }
 
 void clearScroller(void) {
+	if (tileLook) {
+		tileLookClear();
+		return;
+	}
 	// Reset layer
-	dmaCopyWords(0, currentTheme == 4 ? saturn_bgBitmap : sub_bgBitmap , bgGetGfxPtr(7), sub_bgBitmapLen);
+	dmaCopyWords(0, saturn_bgBitmap, bgGetGfxPtr(7), saturn_bgBitmapLen);
 }
 
 // TODO: If adding sprites, this would work better as one
@@ -160,6 +162,14 @@ void graphicsInit() {
 	vramSetBankA(VRAM_A_MAIN_BG);
 	vramSetBankC(VRAM_C_SUB_BG);
 
+	if (currentTheme != 4) {
+		// Pictures in full colour, which take a whole bank for each screen
+		tileLookInit();
+		irqSet(IRQ_VBLANK, vBlankHandler);
+		irqEnable(IRQ_VBLANK);
+		return;
+	}
+
 	int bg3Main = bgInit(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
 	bgSetPriority(bg3Main, 3);
 
@@ -172,17 +182,10 @@ void graphicsInit() {
 	int bg2Sub = bgInitSub(2, BgType_Bmp8, BgSize_B8_256x256, 3, 0);
 	bgSetPriority(bg2Sub, 0);
 
-	if (currentTheme != 4) {
-		tonccpy(bgGetGfxPtr(bg3Main), (/*widescreenEffects ? top_bg_wideBitmap :*/ top_bgBitmap), (/*widescreenEffects ? top_bg_wideBitmapLen :*/ top_bgBitmapLen));
-		copyPalette(BG_PALETTE + 0x10, (/*widescreenEffects ? top_bg_widePal :*/ top_bgPal), (/*widescreenEffects ? top_bg_widePalLen :*/ top_bgPalLen));
-		tonccpy(bgGetGfxPtr(bg3Sub), sub_bgBitmap, sub_bgBitmapLen);
-		copyPalette(BG_PALETTE_SUB + 0x10, sub_bgPal, sub_bgPalLen);
-	} else {
-		tonccpy(bgGetGfxPtr(bg3Main), saturn_bgBitmap, saturn_bgBitmapLen);
-		copyPalette(BG_PALETTE + 0x10, saturn_bgPal, saturn_bgPalLen);
-		tonccpy(bgGetGfxPtr(bg3Sub), saturn_bgBitmap, saturn_bgBitmapLen);
-		copyPalette(BG_PALETTE_SUB + 0x10, saturn_bgPal, saturn_bgPalLen);
-	}
+	tonccpy(bgGetGfxPtr(bg3Main), saturn_bgBitmap, saturn_bgBitmapLen);
+	copyPalette(BG_PALETTE + 0x10, saturn_bgPal, saturn_bgPalLen);
+	tonccpy(bgGetGfxPtr(bg3Sub), saturn_bgBitmap, saturn_bgBitmapLen);
+	copyPalette(BG_PALETTE_SUB + 0x10, saturn_bgPal, saturn_bgPalLen);
 
 	irqSet(IRQ_VBLANK, vBlankHandler);
 	irqEnable(IRQ_VBLANK);
